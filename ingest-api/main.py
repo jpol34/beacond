@@ -9,6 +9,8 @@ from psycopg.rows import dict_row
 from psycopg_pool import ConnectionPool
 from pydantic import BaseModel
 
+from vendor import lookup_vendor
+
 DATABASE_URL = os.environ["DATABASE_URL"]
 INGEST_API_KEY = os.environ["INGEST_API_KEY"]
 
@@ -94,16 +96,18 @@ def ingest_events(batch: EventBatch):
                 "VALUES (%s, %s, %s, %s, %s)",
                 (ts, e.source_type, e.identifier, e.rssi, json.dumps(e.extra or {})),
             )
+            vendor = lookup_vendor(e.identifier) if e.source_type in ("wifi", "ble") else None
             cur.execute(
                 """
-                INSERT INTO sightings (identifier, source_type, first_seen, last_seen, count)
-                VALUES (%s, %s, %s, %s, 1)
+                INSERT INTO sightings (identifier, source_type, first_seen, last_seen, count, vendor)
+                VALUES (%s, %s, %s, %s, 1, %s)
                 ON CONFLICT (identifier) DO UPDATE SET
                     last_seen = GREATEST(sightings.last_seen, EXCLUDED.last_seen),
                     first_seen = LEAST(sightings.first_seen, EXCLUDED.first_seen),
-                    count = sightings.count + 1
+                    count = sightings.count + 1,
+                    vendor = COALESCE(EXCLUDED.vendor, sightings.vendor)
                 """,
-                (e.identifier, e.source_type, ts, ts),
+                (e.identifier, e.source_type, ts, ts, vendor),
             )
     return {"ingested": len(batch.events)}
 
@@ -121,6 +125,38 @@ def list_sightings(source_type: Optional[str] = None, limit: int = 200):
         cur.execute(query, params)
         rows = cur.fetchall()
     return rows
+
+
+@app.get("/stats", dependencies=[Depends(check_api_key)])
+def stats():
+    now = int(datetime.now(timezone.utc).timestamp())
+    day_ago = now - 86400
+    with get_conn() as conn, conn.cursor(row_factory=dict_row) as cur:
+        cur.execute("SELECT COUNT(*) AS total FROM sightings")
+        total_devices = cur.fetchone()["total"]
+
+        cur.execute(
+            "SELECT source_type, COUNT(*) AS device_count FROM sightings GROUP BY source_type"
+        )
+        devices_by_type = cur.fetchall()
+
+        cur.execute(
+            "SELECT COUNT(*) AS total FROM raw_events WHERE ts >= %s", (day_ago,)
+        )
+        events_last_24h = cur.fetchone()["total"]
+
+        cur.execute(
+            "SELECT COUNT(DISTINCT identifier) AS total FROM raw_events WHERE ts >= %s",
+            (day_ago,),
+        )
+        unique_devices_last_24h = cur.fetchone()["total"]
+
+    return {
+        "total_devices": total_devices,
+        "devices_by_type": devices_by_type,
+        "events_last_24h": events_last_24h,
+        "unique_devices_last_24h": unique_devices_last_24h,
+    }
 
 
 @app.get("/events", dependencies=[Depends(check_api_key)])
