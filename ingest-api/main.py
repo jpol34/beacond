@@ -1,3 +1,4 @@
+import hmac
 import json
 import os
 from contextlib import contextmanager
@@ -6,11 +7,19 @@ from datetime import UTC, datetime
 from fastapi import Depends, FastAPI, Header, HTTPException
 from psycopg.rows import dict_row
 from psycopg_pool import ConnectionPool
-from pydantic import BaseModel
+from pydantic import BaseModel, Field, field_validator
 from vendor import lookup_vendor
 
 DATABASE_URL = os.environ["DATABASE_URL"]
+# Admin key: read + write, for the project owner's own querying/dashboard use.
 INGEST_API_KEY = os.environ["INGEST_API_KEY"]
+# Collector key: write-only, meant for the Pi's .env. Physical compromise of the
+# outdoor-mounted collector then only allows writing fake events, not reading
+# the full history of everything ever logged at the property.
+INGEST_COLLECTOR_KEY = os.environ["INGEST_COLLECTOR_KEY"]
+
+MAX_EXTRA_BYTES = 4096
+MAX_BATCH_SIZE = 500
 
 pool = ConnectionPool(DATABASE_URL, min_size=1, max_size=10, open=False)
 
@@ -33,8 +42,24 @@ def on_shutdown():
     pool.close()
 
 
-def check_api_key(x_api_key: str | None = Header(default=None)):
-    if x_api_key != INGEST_API_KEY:
+def _matches(candidate: str | None, expected: str) -> bool:
+    # A missing/empty candidate must never match, even if `expected` is itself
+    # somehow empty (e.g. a blank env var) -- otherwise an unauthenticated
+    # request with no x-api-key header at all would pass.
+    if not candidate:
+        return False
+    return hmac.compare_digest(candidate.encode(), expected.encode())
+
+
+def require_write_key(x_api_key: str | None = Header(default=None)):
+    """Accepts either the admin key or the write-only collector key."""
+    if not (_matches(x_api_key, INGEST_API_KEY) or _matches(x_api_key, INGEST_COLLECTOR_KEY)):
+        raise HTTPException(status_code=401, detail="invalid api key")
+
+
+def require_read_key(x_api_key: str | None = Header(default=None)):
+    """Accepts only the admin key -- the collector key cannot read data back."""
+    if not _matches(x_api_key, INGEST_API_KEY):
         raise HTTPException(status_code=401, detail="invalid api key")
 
 
@@ -45,9 +70,16 @@ class Event(BaseModel):
     rssi: int | None = None
     extra: dict | None = None
 
+    @field_validator("extra")
+    @classmethod
+    def _bound_extra_size(cls, v: dict | None) -> dict | None:
+        if v is not None and len(json.dumps(v)) > MAX_EXTRA_BYTES:
+            raise ValueError(f"extra must serialize to at most {MAX_EXTRA_BYTES} bytes")
+        return v
+
 
 class EventBatch(BaseModel):
-    events: list[Event]
+    events: list[Event] = Field(max_length=MAX_BATCH_SIZE)
 
 
 @app.get("/health")
@@ -55,7 +87,7 @@ def health():
     return {"status": "ok"}
 
 
-@app.post("/events", dependencies=[Depends(check_api_key)])
+@app.post("/events", dependencies=[Depends(require_write_key)])
 def ingest_events(batch: EventBatch):
     now = int(datetime.now(UTC).timestamp())
     with get_conn() as conn, conn.cursor() as cur:
@@ -83,7 +115,7 @@ def ingest_events(batch: EventBatch):
     return {"ingested": len(batch.events)}
 
 
-@app.get("/sightings", dependencies=[Depends(check_api_key)])
+@app.get("/sightings", dependencies=[Depends(require_read_key)])
 def list_sightings(source_type: str | None = None, limit: int = 200):
     query = "SELECT identifier, source_type, first_seen, last_seen, count, vendor FROM sightings"
     params: tuple = ()
@@ -98,7 +130,7 @@ def list_sightings(source_type: str | None = None, limit: int = 200):
     return rows
 
 
-@app.get("/stats", dependencies=[Depends(check_api_key)])
+@app.get("/stats", dependencies=[Depends(require_read_key)])
 def stats():
     now = int(datetime.now(UTC).timestamp())
     day_ago = now - 86400
@@ -130,7 +162,7 @@ def stats():
     }
 
 
-@app.get("/events", dependencies=[Depends(check_api_key)])
+@app.get("/events", dependencies=[Depends(require_read_key)])
 def list_events(source_type: str | None = None, limit: int = 200):
     query = "SELECT id, ts, source_type, identifier, rssi, extra FROM raw_events"
     params: tuple = ()
