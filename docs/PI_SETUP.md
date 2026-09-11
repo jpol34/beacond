@@ -148,7 +148,7 @@ Create `.env` in `collector/`:
 
 ```
 INGEST_API_URL=https://api.beacond.com
-INGEST_API_KEY=<the key set on the Railway ingest-api service>
+INGEST_COLLECTOR_KEY=<the write-only collector key set on the Railway ingest-api service -- NOT the admin INGEST_API_KEY, which can also read data back>
 KISMET_URL=http://localhost:2501
 KISMET_USER=beacond
 KISMET_PASS=<same password set in kismet_site.conf>

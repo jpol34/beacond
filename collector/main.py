@@ -46,7 +46,7 @@ def main() -> None:
     args = parser.parse_args()
 
     api_url = os.environ["INGEST_API_URL"]
-    api_key = os.environ["INGEST_API_KEY"]
+    api_key = os.environ["INGEST_COLLECTOR_KEY"]
     uploader = Uploader(api_url, api_key)
 
     if args.live:
