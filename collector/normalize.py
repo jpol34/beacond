@@ -6,8 +6,6 @@ Pi is set up -- Kismet's field set has shifted across versions before.
 """
 from __future__ import annotations
 
-from typing import Any, Optional
-
 
 def _get(d: dict, *keys: str, default=None):
     for k in keys:
@@ -16,7 +14,7 @@ def _get(d: dict, *keys: str, default=None):
     return default
 
 
-def normalize_kismet_device(device: dict) -> Optional[dict]:
+def normalize_kismet_device(device: dict) -> dict | None:
     mac = _get(device, "kismet.device.base.macaddr")
     if not mac:
         return None
@@ -47,7 +45,7 @@ def normalize_kismet_device(device: dict) -> Optional[dict]:
     }
 
 
-def normalize_rtl433_reading(reading: dict) -> Optional[dict]:
+def normalize_rtl433_reading(reading: dict) -> dict | None:
     sensor_id = _get(reading, "id")
     if sensor_id is None:
         return None

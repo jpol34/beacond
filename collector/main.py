@@ -12,7 +12,6 @@ import os
 import time
 
 from dotenv import load_dotenv
-
 from kismet_source import KismetReplaySource, KismetSource
 from normalize import normalize_kismet_device, normalize_rtl433_reading
 from rtl433_source import Rtl433ReplaySource, Rtl433Source

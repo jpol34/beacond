@@ -3,7 +3,7 @@ from __future__ import annotations
 
 import json
 import subprocess
-from typing import Iterator
+from collections.abc import Iterator
 
 
 class Rtl433Source:
@@ -13,7 +13,7 @@ class Rtl433Source:
         self.frequency = frequency
         self._proc: subprocess.Popen | None = None
 
-    def __enter__(self) -> "Rtl433Source":
+    def __enter__(self) -> Rtl433Source:
         self._proc = subprocess.Popen(
             ["rtl_433", "-f", self.frequency, "-F", "json"],
             stdout=subprocess.PIPE,

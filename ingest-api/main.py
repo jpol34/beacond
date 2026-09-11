@@ -1,14 +1,12 @@
 import json
 import os
 from contextlib import contextmanager
-from datetime import datetime, timezone
-from typing import Optional
+from datetime import UTC, datetime
 
 from fastapi import Depends, FastAPI, Header, HTTPException
 from psycopg.rows import dict_row
 from psycopg_pool import ConnectionPool
 from pydantic import BaseModel
-
 from vendor import lookup_vendor
 
 DATABASE_URL = os.environ["DATABASE_URL"]
@@ -25,37 +23,9 @@ def get_conn():
         yield conn
 
 
-def init_db():
-    with get_conn() as conn, conn.cursor() as cur:
-        cur.execute(
-            """
-            CREATE TABLE IF NOT EXISTS raw_events (
-                id BIGSERIAL PRIMARY KEY,
-                ts BIGINT NOT NULL,
-                source_type TEXT NOT NULL,
-                identifier TEXT NOT NULL,
-                rssi INTEGER,
-                extra JSONB
-            );
-            CREATE INDEX IF NOT EXISTS idx_events_identifier ON raw_events(identifier);
-            CREATE INDEX IF NOT EXISTS idx_events_ts ON raw_events(ts);
-
-            CREATE TABLE IF NOT EXISTS sightings (
-                identifier TEXT PRIMARY KEY,
-                source_type TEXT NOT NULL,
-                first_seen BIGINT,
-                last_seen BIGINT,
-                count BIGINT DEFAULT 0,
-                vendor TEXT
-            );
-            """
-        )
-
-
 @app.on_event("startup")
 def on_startup():
     pool.open()
-    init_db()
 
 
 @app.on_event("shutdown")
@@ -63,17 +33,17 @@ def on_shutdown():
     pool.close()
 
 
-def check_api_key(x_api_key: Optional[str] = Header(default=None)):
+def check_api_key(x_api_key: str | None = Header(default=None)):
     if x_api_key != INGEST_API_KEY:
         raise HTTPException(status_code=401, detail="invalid api key")
 
 
 class Event(BaseModel):
-    ts: Optional[int] = None
+    ts: int | None = None
     source_type: str  # 'wifi' | 'ble' | 'tpms'
     identifier: str
-    rssi: Optional[int] = None
-    extra: Optional[dict] = None
+    rssi: int | None = None
+    extra: dict | None = None
 
 
 class EventBatch(BaseModel):
@@ -87,7 +57,7 @@ def health():
 
 @app.post("/events", dependencies=[Depends(check_api_key)])
 def ingest_events(batch: EventBatch):
-    now = int(datetime.now(timezone.utc).timestamp())
+    now = int(datetime.now(UTC).timestamp())
     with get_conn() as conn, conn.cursor() as cur:
         for e in batch.events:
             ts = e.ts or now
@@ -99,7 +69,8 @@ def ingest_events(batch: EventBatch):
             vendor = lookup_vendor(e.identifier) if e.source_type in ("wifi", "ble") else None
             cur.execute(
                 """
-                INSERT INTO sightings (identifier, source_type, first_seen, last_seen, count, vendor)
+                INSERT INTO sightings
+                    (identifier, source_type, first_seen, last_seen, count, vendor)
                 VALUES (%s, %s, %s, %s, 1, %s)
                 ON CONFLICT (identifier) DO UPDATE SET
                     last_seen = GREATEST(sightings.last_seen, EXCLUDED.last_seen),
@@ -113,7 +84,7 @@ def ingest_events(batch: EventBatch):
 
 
 @app.get("/sightings", dependencies=[Depends(check_api_key)])
-def list_sightings(source_type: Optional[str] = None, limit: int = 200):
+def list_sightings(source_type: str | None = None, limit: int = 200):
     query = "SELECT identifier, source_type, first_seen, last_seen, count, vendor FROM sightings"
     params: tuple = ()
     if source_type:
@@ -129,7 +100,7 @@ def list_sightings(source_type: Optional[str] = None, limit: int = 200):
 
 @app.get("/stats", dependencies=[Depends(check_api_key)])
 def stats():
-    now = int(datetime.now(timezone.utc).timestamp())
+    now = int(datetime.now(UTC).timestamp())
     day_ago = now - 86400
     with get_conn() as conn, conn.cursor(row_factory=dict_row) as cur:
         cur.execute("SELECT COUNT(*) AS total FROM sightings")
@@ -160,7 +131,7 @@ def stats():
 
 
 @app.get("/events", dependencies=[Depends(check_api_key)])
-def list_events(source_type: Optional[str] = None, limit: int = 200):
+def list_events(source_type: str | None = None, limit: int = 200):
     query = "SELECT id, ts, source_type, identifier, rssi, extra FROM raw_events"
     params: tuple = ()
     if source_type:
