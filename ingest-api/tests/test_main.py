@@ -7,10 +7,9 @@ os.environ.setdefault("DATABASE_URL", "postgresql://u:p@localhost:5432/db")
 os.environ.setdefault("INGEST_API_KEY", "admin-test-key")
 os.environ.setdefault("INGEST_COLLECTOR_KEY", "collector-test-key")
 
+import main
 import pytest
 from fastapi import HTTPException
-
-import main
 
 
 def test_require_write_key_accepts_admin_key():
@@ -41,6 +40,12 @@ def test_require_read_key_rejects_collector_key():
     with pytest.raises(HTTPException) as exc:
         main.require_read_key(x_api_key="collector-test-key")
     assert exc.value.status_code == 401
+
+
+def test_matches_rejects_missing_candidate_even_if_expected_is_empty():
+    """A blank/unset secret must never be satisfiable by a missing header."""
+    assert main._matches(None, "") is False
+    assert main._matches("", "") is False
 
 
 def test_event_rejects_oversized_extra():

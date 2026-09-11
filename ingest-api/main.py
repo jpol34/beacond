@@ -43,7 +43,12 @@ def on_shutdown():
 
 
 def _matches(candidate: str | None, expected: str) -> bool:
-    return hmac.compare_digest((candidate or "").encode(), expected.encode())
+    # A missing/empty candidate must never match, even if `expected` is itself
+    # somehow empty (e.g. a blank env var) -- otherwise an unauthenticated
+    # request with no x-api-key header at all would pass.
+    if not candidate:
+        return False
+    return hmac.compare_digest(candidate.encode(), expected.encode())
 
 
 def require_write_key(x_api_key: str | None = Header(default=None)):
