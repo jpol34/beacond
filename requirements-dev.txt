@@ -1,2 +1,2 @@
 ruff==0.7.4
-sqlfluff==3.2.5
+sqlfluff==4.3.0
