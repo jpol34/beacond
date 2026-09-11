@@ -1,0 +1,71 @@
+"""Turn raw Kismet device records and rtl_433 JSON lines into ingest API events.
+
+Kismet field names below match the REST API's `/devices/views/all/devices.json`
+shape as of Kismet 2023-era releases. Verify against a live instance once the
+Pi is set up -- Kismet's field set has shifted across versions before.
+"""
+from __future__ import annotations
+
+from typing import Any, Optional
+
+
+def _get(d: dict, *keys: str, default=None):
+    for k in keys:
+        if k in d:
+            return d[k]
+    return default
+
+
+def normalize_kismet_device(device: dict) -> Optional[dict]:
+    mac = _get(device, "kismet.device.base.macaddr")
+    if not mac:
+        return None
+
+    phy = _get(device, "kismet.device.base.phyname", default="")
+    source_type = "ble" if "Bluetooth" in phy else "wifi"
+
+    signal = _get(device, "kismet.device.base.signal", default={}) or {}
+    rssi = _get(signal, "kismet.common.signal.last_signal")
+
+    last_time = _get(device, "kismet.device.base.last_time")
+
+    extra = {
+        "name": _get(device, "kismet.device.base.name"),
+        "manuf": _get(device, "kismet.device.base.manuf"),
+        "type": _get(device, "kismet.device.base.type"),
+        "channel": _get(device, "kismet.device.base.channel"),
+        "first_time": _get(device, "kismet.device.base.first_time"),
+    }
+    extra = {k: v for k, v in extra.items() if v not in (None, "")}
+
+    return {
+        "ts": int(last_time) if last_time else None,
+        "source_type": source_type,
+        "identifier": mac,
+        "rssi": int(rssi) if rssi is not None else None,
+        "extra": extra,
+    }
+
+
+def normalize_rtl433_reading(reading: dict) -> Optional[dict]:
+    sensor_id = _get(reading, "id")
+    if sensor_id is None:
+        return None
+
+    rssi = _get(reading, "rssi")
+
+    extra = {
+        "model": _get(reading, "model"),
+        "pressure_kPa": _get(reading, "pressure_kPa"),
+        "temperature_C": _get(reading, "temperature_C"),
+        "battery_ok": _get(reading, "battery_ok"),
+    }
+    extra = {k: v for k, v in extra.items() if v is not None}
+
+    return {
+        "ts": None,
+        "source_type": "tpms",
+        "identifier": str(sensor_id),
+        "rssi": int(rssi) if rssi is not None else None,
+        "extra": extra,
+    }

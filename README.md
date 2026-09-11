@@ -7,9 +7,14 @@ strength, and timing. No communications content is captured or decoded.
 
 ## Components
 
-- `ingest-api/` — FastAPI + Postgres ingest service (deployed on Railway).
-  Receives batched events over `POST /events` and exposes `GET /sightings`
-  and `GET /events` for querying collected data.
+- `ingest-api/` — FastAPI + Postgres ingest service (deployed on Railway at
+  `https://api.beacond.com`). Receives batched events over `POST /events` and
+  exposes `GET /sightings` and `GET /events` for querying collected data.
+- `collector/` — normalizes Kismet (WiFi/BLE) and rtl_433 (TPMS) output into
+  the ingest API's event schema and uploads it. Supports a `--replay-*` mode
+  for testing without hardware attached.
+- `docs/PI_SETUP.md` — Raspberry Pi provisioning steps (OS, Kismet, rtl_433,
+  the collector's systemd service).
 
 ## Hardware
 
@@ -19,5 +24,6 @@ strength, and timing. No communications content is captured or decoded.
 
 ## Status
 
-Cloud ingest API is live. Pi setup and the collector script (Kismet/rtl_433
-output → ingest API) are in progress.
+Cloud ingest API is live at `api.beacond.com`. The collector script is built
+and tested end-to-end against the live API using replay fixtures. Pi hardware
+is on order; see `docs/PI_SETUP.md` to provision it on arrival.
