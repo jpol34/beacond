@@ -58,7 +58,18 @@ def _clean_tables():
         return
     yield
     with psycopg.connect(os.environ["DATABASE_URL"]) as conn, conn.cursor() as cur:
-        cur.execute("TRUNCATE raw_events, sightings, idempotency_keys")
+        cur.execute("TRUNCATE raw_events, sightings, idempotency_keys, api_keys")
+        cur.execute("DELETE FROM sites WHERE slug <> 'default'")
+
+
+@pytest.fixture(autouse=True)
+def _reset_auth_cache():
+    # Auth resolution is cached in-process for AUTH_CACHE_TTL_SECONDS -- a
+    # test that revokes a key or changes its permissions mid-test would
+    # otherwise see stale results for up to that long.
+    main._auth_cache.clear()
+    main._last_used_write_at.clear()
+    yield
 
 
 @pytest.fixture()
