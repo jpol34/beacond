@@ -20,12 +20,14 @@ python manage_keys.py key create --site warehouse-2 --label "warehouse-2-collect
 python manage_keys.py key create --all-sites --read --label "dashboard"
 ```
 
-Existing single-site deployments are unaffected: the legacy `INGEST_API_KEY`/
-`INGEST_COLLECTOR_KEY` env vars keep working (imported as site-scoped keys on
-a `default` site — see `ingest-api/.env.example`), and every endpoint keeps
-today's response shape for a site-scoped key. Don't create a second site
-until migration `0009` has landed on your deployment — see the migration
-gotchas in `CONTRIBUTING.md` for why.
+Existing single-site deployments are largely unaffected: the legacy
+`INGEST_API_KEY`/`INGEST_COLLECTOR_KEY` env vars keep working (imported as
+site-scoped keys on a `default` site — see `ingest-api/.env.example`), and a
+site-scoped key keeps every field of today's response shape. Rows from
+`GET /sightings`/`GET /events` and `GET /stats` do gain one new `site` field
+each — a strict schema check on the client side would need to allow for it.
+Don't create a second site until migration `0009` has landed on your
+deployment — see the migration gotchas in `CONTRIBUTING.md` for why.
 
 ## Components
 

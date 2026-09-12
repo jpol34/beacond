@@ -1,12 +1,12 @@
 """Manage sites and API keys. Run manually against DATABASE_URL (Railway shell, or locally)."""
 import argparse
-import hashlib
 import os
 import secrets
 import sys
 import time
 
 import psycopg
+from api_key_hash import hash_key
 
 KEY_PREFIX_LEN = 8
 KEY_SECRET_BYTES = 32
@@ -17,10 +17,6 @@ def _connect() -> psycopg.Connection:
     # the postgresql+psycopg:// scheme to pick its psycopg3 backend, but
     # that scheme isn't a valid libpq conninfo string for psycopg itself.
     return psycopg.connect(os.environ["DATABASE_URL"])
-
-
-def _hash_key(full_key: str) -> str:
-    return hashlib.sha256(full_key.encode()).hexdigest()
 
 
 def _site_id_for_slug(cur, slug: str) -> int:
@@ -46,20 +42,30 @@ def _guard_second_site(cur) -> None:
     cur.execute("SELECT COUNT(*) FROM sites")
     if cur.fetchone()[0] < 1:
         return
-    cur.execute(
-        "SELECT pg_get_constraintdef(oid) FROM pg_constraint "
-        "WHERE conname = 'sightings_pkey'"
-    )
-    row = cur.fetchone()
-    definition = row[0] if row else ""
-    if "site_id" not in definition:
-        raise SystemExit(
-            "Refusing to create a second site: migration 0009 (promoting "
-            "the composite primary keys) has not landed yet. Creating a "
-            "second site now risks identifier/idempotency-key collisions "
-            "across sites once real traffic arrives. Apply migration 0009 "
-            "first, then retry."
+    # Both promotions must be in place -- 0009 alters sightings and
+    # idempotency_keys in separate ALTER TABLE statements, so a check
+    # against only one of them could pass while the other is still on its
+    # single-column primary key (e.g. if someone applied the migration's
+    # SQL by hand and was interrupted between the two).
+    for table, constraint in (
+        ("sightings", "sightings_pkey"),
+        ("idempotency_keys", "idempotency_keys_pkey"),
+    ):
+        cur.execute(
+            "SELECT pg_get_constraintdef(oid) FROM pg_constraint WHERE conname = %s",
+            (constraint,),
         )
+        row = cur.fetchone()
+        definition = row[0] if row else ""
+        if "site_id" not in definition:
+            raise SystemExit(
+                f"Refusing to create a second site: migration 0009 (promoting "
+                f"the composite primary keys) has not fully landed yet -- "
+                f"{table}'s primary key is still single-column. Creating a "
+                f"second site now risks identifier/idempotency-key collisions "
+                f"across sites once real traffic arrives. Apply migration 0009 "
+                f"in full, then retry."
+            )
 
 
 def cmd_site_create(args: argparse.Namespace) -> None:
@@ -90,7 +96,7 @@ def _create_key(cur, *, site_id: int | None, can_read: bool, can_write: bool, la
         "INSERT INTO api_keys "
         "(site_id, key_hash, key_prefix, key_label, can_read, can_write, created_at) "
         "VALUES (%s, %s, %s, %s, %s, %s, %s)",
-        (site_id, _hash_key(full_key), prefix, label, can_read, can_write, int(time.time())),
+        (site_id, hash_key(full_key), prefix, label, can_read, can_write, int(time.time())),
     )
     return full_key
 
@@ -164,7 +170,7 @@ def cmd_key_import_env(args: argparse.Namespace) -> None:
         ):
             if not env_value:
                 continue
-            key_hash = _hash_key(env_value)
+            key_hash = hash_key(env_value)
             cur.execute("SELECT id FROM api_keys WHERE key_hash = %s", (key_hash,))
             if cur.fetchone():
                 print(f"{label}: already imported, skipping")

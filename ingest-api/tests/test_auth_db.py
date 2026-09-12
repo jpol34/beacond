@@ -76,6 +76,18 @@ def test_require_read_key_rejects_collector_key():
     assert exc.value.status_code == 401
 
 
+@requires_db
+def test_blank_legacy_env_key_never_matches_a_presented_key(monkeypatch):
+    """A blank/unset INGEST_API_KEY (present in the env but empty) must
+    never be satisfiable by any presented key -- a missing/empty candidate
+    is already rejected before this path is reached (see _resolve_api_key),
+    but this locks in that a blank *secret* can't be satisfied either."""
+    monkeypatch.setattr(main, "INGEST_API_KEY", "")
+    with pytest.raises(HTTPException) as exc:
+        main.require_read_key(x_api_key="some-nonempty-candidate")
+    assert exc.value.status_code == 401
+
+
 # -- DB-issued keys --
 
 

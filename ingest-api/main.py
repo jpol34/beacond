@@ -12,6 +12,7 @@ from datetime import UTC, datetime
 from typing import Literal
 
 import psycopg
+from api_key_hash import hash_key
 from fastapi import Depends, FastAPI, Header, HTTPException
 from psycopg.rows import dict_row
 from psycopg_pool import ConnectionPool
@@ -149,7 +150,7 @@ def _resolve_api_key(x_api_key: str | None) -> AuthContext | None:
         _dummy_compare()
         return None
 
-    key_hash = hashlib.sha256(x_api_key.encode()).hexdigest()
+    key_hash = hash_key(x_api_key)
     now = time.monotonic()
     cached = _auth_cache.get(key_hash)
     if cached is not None and now - cached[0] < AUTH_CACHE_TTL_SECONDS:
@@ -309,6 +310,54 @@ def ingest_events(batch: EventBatch, auth: AuthContext = Depends(require_write_k
     return response
 
 
+def _check_site_filter(auth: AuthContext, site: str | None) -> None:
+    if auth.site_id is not None and site is not None and site != auth.site_slug:
+        raise HTTPException(
+            status_code=400,
+            detail="this key is scoped to one site and cannot filter by another",
+        )
+
+
+def _scoped_list_query(
+    *,
+    table: str,
+    columns: str,
+    auth: AuthContext,
+    site: str | None,
+    source_type: str | None,
+    order_by: str,
+    limit: int,
+) -> tuple[str, list]:
+    conditions: list[str] = []
+    params: list = []
+
+    if auth.site_id is not None:
+        query = f"SELECT {columns} FROM {table}"
+        conditions.append("site_id = %s")
+        params.append(auth.site_id)
+    else:
+        # Only an all-sites key's query needs the join to label rows -- a
+        # site-scoped key already knows its own slug, so that hot
+        # ORDER BY ... LIMIT path shouldn't pay for a join it doesn't need.
+        query = (
+            f"SELECT {columns}, sites.slug AS site FROM {table} "
+            f"JOIN sites ON sites.id = {table}.site_id"
+        )
+        if site:
+            conditions.append("sites.slug = %s")
+            params.append(site)
+
+    if source_type:
+        conditions.append("source_type = %s")
+        params.append(source_type)
+
+    if conditions:
+        query += " WHERE " + " AND ".join(conditions)
+    query += f" ORDER BY {order_by} LIMIT %s"
+    params.append(limit)
+    return query, params
+
+
 @app.get("/sightings")
 def list_sightings(
     source_type: str | None = None,
@@ -316,27 +365,16 @@ def list_sightings(
     site: str | None = None,
     auth: AuthContext = Depends(require_read_key),
 ):
-    columns = "identifier, source_type, first_seen, last_seen, count, vendor"
-    params: list = []
-    if auth.site_id is not None:
-        query = f"SELECT {columns} FROM sightings WHERE site_id = %s"
-        params.append(auth.site_id)
-    else:
-        # Only an all-sites key's query needs the join to label rows -- a
-        # site-scoped key already knows its own slug, so that hot
-        # ORDER BY ... LIMIT path shouldn't pay for a join it doesn't need.
-        query = (
-            f"SELECT {columns}, sites.slug AS site "
-            "FROM sightings JOIN sites ON sites.id = sightings.site_id WHERE TRUE"
-        )
-        if site:
-            query += " AND sites.slug = %s"
-            params.append(site)
-    if source_type:
-        query += " AND source_type = %s" if "WHERE" in query else " WHERE source_type = %s"
-        params.append(source_type)
-    query += " ORDER BY last_seen DESC LIMIT %s"
-    params.append(limit)
+    _check_site_filter(auth, site)
+    query, params = _scoped_list_query(
+        table="sightings",
+        columns="identifier, source_type, first_seen, last_seen, count, vendor",
+        auth=auth,
+        site=site,
+        source_type=source_type,
+        order_by="last_seen DESC",
+        limit=limit,
+    )
 
     with get_conn() as conn, conn.cursor(row_factory=dict_row) as cur:
         cur.execute(query, params)
@@ -355,24 +393,16 @@ def list_events(
     site: str | None = None,
     auth: AuthContext = Depends(require_read_key),
 ):
-    columns = "id, ts, source_type, identifier, rssi, extra"
-    params: list = []
-    if auth.site_id is not None:
-        query = f"SELECT {columns} FROM raw_events WHERE site_id = %s"
-        params.append(auth.site_id)
-    else:
-        query = (
-            f"SELECT {columns}, sites.slug AS site "
-            "FROM raw_events JOIN sites ON sites.id = raw_events.site_id WHERE TRUE"
-        )
-        if site:
-            query += " AND sites.slug = %s"
-            params.append(site)
-    if source_type:
-        query += " AND source_type = %s" if "WHERE" in query else " WHERE source_type = %s"
-        params.append(source_type)
-    query += " ORDER BY ts DESC LIMIT %s"
-    params.append(limit)
+    _check_site_filter(auth, site)
+    query, params = _scoped_list_query(
+        table="raw_events",
+        columns="id, ts, source_type, identifier, rssi, extra",
+        auth=auth,
+        site=site,
+        source_type=source_type,
+        order_by="ts DESC",
+        limit=limit,
+    )
 
     with get_conn() as conn, conn.cursor(row_factory=dict_row) as cur:
         cur.execute(query, params)

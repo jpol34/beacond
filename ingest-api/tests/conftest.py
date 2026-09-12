@@ -16,6 +16,14 @@ from migrate import _psycopg3_url
 from yoyo import get_backend, read_migrations
 
 MIGRATIONS_DIR = os.path.join(os.path.dirname(__file__), "..", "migrations")
+# The test suite validates the whole feature's end state, including
+# multi-site scenarios (a real second site, cross-site collisions) that are
+# only valid once the composite primary keys are promoted -- so tests apply
+# migrations-post-soak/ too, even though a real deployment holds those back
+# (see that directory's README). Don't run manage_keys.py against a
+# database migrated this way; its guard against a second site assumes the
+# production migration boundary, which this deliberately skips ahead of.
+POST_SOAK_MIGRATIONS_DIR = os.path.join(os.path.dirname(__file__), "..", "migrations-post-soak")
 
 
 @functools.lru_cache(maxsize=1)
@@ -40,7 +48,7 @@ def _migrated_db():
         yield
         return
     backend = get_backend(_psycopg3_url(os.environ["DATABASE_URL"]))
-    migrations = read_migrations(MIGRATIONS_DIR)
+    migrations = read_migrations(MIGRATIONS_DIR, POST_SOAK_MIGRATIONS_DIR)
     with backend.lock():
         backend.apply_migrations(backend.to_apply(migrations))
     # The connection pool is a module-level singleton that psycopg_pool refuses
