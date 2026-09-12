@@ -1,14 +1,19 @@
 import hmac
 import json
+import logging
 import os
 from contextlib import contextmanager
 from datetime import UTC, datetime
+from typing import Literal
 
+import psycopg
 from fastapi import Depends, FastAPI, Header, HTTPException
 from psycopg.rows import dict_row
 from psycopg_pool import ConnectionPool
 from pydantic import BaseModel, Field, field_validator
 from vendor import lookup_vendor
+
+logger = logging.getLogger(__name__)
 
 DATABASE_URL = os.environ["DATABASE_URL"]
 # Admin key: read + write, for the project owner's own querying/dashboard use.
@@ -65,7 +70,7 @@ def require_read_key(x_api_key: str | None = Header(default=None)):
 
 class Event(BaseModel):
     ts: int | None = None
-    source_type: str  # 'wifi' | 'ble' | 'tpms'
+    source_type: Literal["wifi", "ble", "tpms"]
     identifier: str
     rssi: int | None = None
     extra: dict | None = None
@@ -80,6 +85,10 @@ class Event(BaseModel):
 
 class EventBatch(BaseModel):
     events: list[Event] = Field(max_length=MAX_BATCH_SIZE)
+    # Optional client-generated key identifying this batch. A client that
+    # retries a send (e.g. after a timeout) should reuse the same key so a
+    # retried batch isn't ingested twice; a fresh batch should get a fresh key.
+    idempotency_key: str | None = Field(default=None, max_length=128)
 
 
 @app.get("/health")
@@ -90,29 +99,60 @@ def health():
 @app.post("/events", dependencies=[Depends(require_write_key)])
 def ingest_events(batch: EventBatch):
     now = int(datetime.now(UTC).timestamp())
-    with get_conn() as conn, conn.cursor() as cur:
-        for e in batch.events:
-            ts = e.ts or now
+    key = batch.idempotency_key
+
+    with get_conn() as conn, conn.cursor(row_factory=dict_row) as cur:
+        if key:
             cur.execute(
-                "INSERT INTO raw_events (ts, source_type, identifier, rssi, extra) "
-                "VALUES (%s, %s, %s, %s, %s)",
-                (ts, e.source_type, e.identifier, e.rssi, json.dumps(e.extra or {})),
+                "SELECT response FROM idempotency_keys WHERE idempotency_key = %s", (key,)
             )
-            vendor = lookup_vendor(e.identifier) if e.source_type in ("wifi", "ble") else None
+            existing = cur.fetchone()
+            if existing:
+                # A prior request with this key already committed -- return its
+                # result instead of re-ingesting (e.g. the client retried after
+                # a timeout but the original request actually succeeded).
+                return existing["response"]
+
+        try:
+            for idx, e in enumerate(batch.events):  # noqa: B007 -- idx used in except below
+                ts = e.ts or now
+                cur.execute(
+                    "INSERT INTO raw_events (ts, source_type, identifier, rssi, extra) "
+                    "VALUES (%s, %s, %s, %s, %s)",
+                    (ts, e.source_type, e.identifier, e.rssi, json.dumps(e.extra or {})),
+                )
+                vendor = lookup_vendor(e.identifier) if e.source_type in ("wifi", "ble") else None
+                cur.execute(
+                    """
+                    INSERT INTO sightings
+                        (identifier, source_type, first_seen, last_seen, count, vendor)
+                    VALUES (%s, %s, %s, %s, 1, %s)
+                    ON CONFLICT (identifier) DO UPDATE SET
+                        last_seen = GREATEST(sightings.last_seen, EXCLUDED.last_seen),
+                        first_seen = LEAST(sightings.first_seen, EXCLUDED.first_seen),
+                        count = sightings.count + 1,
+                        vendor = COALESCE(EXCLUDED.vendor, sightings.vendor)
+                    """,
+                    (e.identifier, e.source_type, ts, ts, vendor),
+                )
+        except psycopg.Error as exc:
+            # The connection pool's `with conn:` context already rolls back the
+            # whole transaction on an unhandled exception -- no event from this
+            # batch is persisted, not just the one that failed.
+            logger.exception("Failed to ingest event at index %d in batch", idx)
+            raise HTTPException(
+                status_code=422,
+                detail=f"failed to ingest event at index {idx}: {exc}",
+            ) from exc
+
+        response = {"ingested": len(batch.events)}
+        if key:
             cur.execute(
-                """
-                INSERT INTO sightings
-                    (identifier, source_type, first_seen, last_seen, count, vendor)
-                VALUES (%s, %s, %s, %s, 1, %s)
-                ON CONFLICT (identifier) DO UPDATE SET
-                    last_seen = GREATEST(sightings.last_seen, EXCLUDED.last_seen),
-                    first_seen = LEAST(sightings.first_seen, EXCLUDED.first_seen),
-                    count = sightings.count + 1,
-                    vendor = COALESCE(EXCLUDED.vendor, sightings.vendor)
-                """,
-                (e.identifier, e.source_type, ts, ts, vendor),
+                "INSERT INTO idempotency_keys (idempotency_key, created_at, response) "
+                "VALUES (%s, %s, %s) ON CONFLICT (idempotency_key) DO NOTHING",
+                (key, now, json.dumps(response)),
             )
-    return {"ingested": len(batch.events)}
+    return response
 
 
 @app.get("/sightings", dependencies=[Depends(require_read_key)])

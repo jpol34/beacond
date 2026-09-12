@@ -33,15 +33,22 @@ pytest collector/tests/
 
 `ingest-api`'s tests need `DATABASE_URL`, `INGEST_API_KEY`, and
 `INGEST_COLLECTOR_KEY` set in the environment; see `ingest-api/.env.example`.
+The DB-backed tests (`test_events_db.py`) apply migrations to whatever
+`DATABASE_URL` points at and skip themselves automatically if no Postgres is
+reachable there -- run `docker compose up -d postgres` first to exercise
+them locally. The rest of the suite (auth, validation, `vendor.py`) doesn't
+need a database at all.
 
 ## Database migrations
 
 Migrations live in `ingest-api/migrations/` and are applied with
 `ingest-api/migrate.py` (built on [yoyo-migrations](https://ollycope.com/software/yoyo/latest/)).
 Every migration must be reversible — pair each `NNNN.description.sql` file
-with rollback steps per yoyo's convention, and confirm both directions apply
-cleanly before opening a PR that adds one. New SQL migrations are linted with
-`sqlfluff` per the command above.
+with an `NNNN.description.rollback.sql` file undoing it (yoyo's convention for
+plain-SQL migrations), and confirm both directions apply cleanly before
+opening a PR that adds one. CI applies the full migration chain and then
+rolls it back to verify this. New SQL migrations are linted with `sqlfluff`
+per the command above.
 
 ## Submitting changes
 
