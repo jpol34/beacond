@@ -14,10 +14,11 @@ Sets up the Raspberry Pi 5 to run Kismet (WiFi/BLE) and rtl_433 (TPMS), plus the
   - Optionally pre-configure WiFi if you need the Pi's onboard WiFi for management
     access (the Alfa adapter is dedicated to monitor-mode capture and shouldn't be
     used for the Pi's own network connection)
-- Boot the Pi with the PoE+ HAT attached, connect the Ethernet cable, and SSH in:
+- Boot the Pi with the PoE+ HAT attached, connect the Ethernet cable, and SSH in
+  using the username and hostname you set above:
 
   ```bash
-  ssh jorda@beacond.local
+  ssh <your-user>@<your-hostname>.local
   ```
 
 ## 2. Base system updates
@@ -57,18 +58,19 @@ httpd_username=beacond
 httpd_password=<generate a strong password>
 ```
 
-Tell Kismet which interface to use for WiFi capture. Find the Alfa adapter's
-interface name first:
+Tell Kismet which interface to use for WiFi capture. Find your monitor-mode
+adapter's interface name first:
 
 ```bash
 ip link show
-# look for something like wlan1 -- confirm it's the Alfa, not the Pi's onboard wlan0
+# look for your USB WiFi adapter's interface (e.g. wlan1) -- confirm it's the
+# monitor-mode-capable adapter, not the Pi's onboard wlan0
 ```
 
-Add to `/etc/kismet/kismet_site.conf`:
+Add to `/etc/kismet/kismet_site.conf`, substituting the interface name you found:
 
 ```ini
-source=wlan1:name=alfa_wifi,type=linuxwifi
+source=<your-adapter-interface>:name=wifi_capture,type=linuxwifi
 ```
 
 BLE capture uses the Pi's onboard Bluetooth radio via Kismet's `linuxbluetooth`
@@ -123,11 +125,12 @@ After reboot, confirm the dongle is detected:
 rtl_test -t
 ```
 
-Test a TPMS capture (assumes a vehicle with TPMS is nearby broadcasting on
-315MHz for North American vehicles, 433MHz for most European ones):
+Test a TPMS capture. Use 315MHz for North American vehicles or 433MHz for most
+European ones (this should match the `TPMS_FREQUENCY` you set for the
+collector below):
 
 ```bash
-rtl_433 -f 315M -F json
+rtl_433 -f 315M -F json   # or -f 433M
 ```
 
 Leave this running for a minute while a car with TPMS is within range/passing by
@@ -137,18 +140,19 @@ to confirm you see decoded JSON lines.
 
 ```bash
 cd ~
-git clone https://github.com/jpol34/beacond.git
+git clone <your-fork-or-clone-url> beacond
 cd beacond/collector
 python3 -m venv venv
 source venv/bin/activate
 pip install -r requirements.txt
 ```
 
-Create `.env` in `collector/`:
+Create `.env` in `collector/` (see `collector/.env.example` for the full list
+of variables):
 
 ```
-INGEST_API_URL=https://api.beacond.com
-INGEST_COLLECTOR_KEY=<the write-only collector key set on the Railway ingest-api service -- NOT the admin INGEST_API_KEY, which can also read data back>
+INGEST_API_URL=<the URL of your deployed ingest-api instance, e.g. https://your-domain.example>
+INGEST_COLLECTOR_KEY=<the write-only collector key set on your ingest-api deployment -- NOT the admin INGEST_API_KEY, which can also read data back>
 KISMET_URL=http://localhost:2501
 KISMET_USER=beacond
 KISMET_PASS=<same password set in kismet_site.conf>
@@ -161,7 +165,7 @@ python3 main.py --live
 ```
 
 Ctrl+C to stop once you've confirmed no errors and events are showing up via
-`curl https://api.beacond.com/sightings -H "x-api-key: ..."`.
+`curl <your-ingest-api-url>/sightings -H "x-api-key: ..."`.
 
 ## 6. Run the collector as a systemd service
 
@@ -175,16 +179,20 @@ Wants=network-online.target
 
 [Service]
 Type=simple
-User=jorda
-WorkingDirectory=/home/jorda/beacond/collector
-EnvironmentFile=/home/jorda/beacond/collector/.env
-ExecStart=/home/jorda/beacond/collector/venv/bin/python3 main.py --live
+User=<your-user>
+WorkingDirectory=/home/<your-user>/beacond/collector
+EnvironmentFile=/home/<your-user>/beacond/collector/.env
+ExecStart=/home/<your-user>/beacond/collector/venv/bin/python3 main.py --live
 Restart=on-failure
 RestartSec=10
 
 [Install]
 WantedBy=multi-user.target
 ```
+
+Substitute `<your-user>` with the account you're running the collector as
+(the output of `whoami`), and adjust the paths if you cloned the repo
+somewhere other than `~/beacond`.
 
 ```bash
 sudo systemctl daemon-reload
@@ -195,8 +203,10 @@ journalctl -u beacond-collector -f
 
 ## 7. Mount and power
 
-- Mount outdoors per the earlier plan (PoE-powered, ~15 yards from the street).
+- Mount the Pi outdoors (or wherever gives your capture hardware the range
+  you need), PoE-powered if you're using a PoE+ HAT.
 - Confirm the PoE injector is between the Pi's PoE+ HAT and your existing
   Ethernet run back to the router/switch.
-- Once mounted, re-verify the Alfa adapter and RTL-SDR dongle are still seated
-  and recognized (`ip link show`, `rtl_test -t`) before closing everything up.
+- Once mounted, re-verify your USB WiFi adapter and RTL-SDR dongle are still
+  seated and recognized (`ip link show`, `rtl_test -t`) before closing
+  everything up.

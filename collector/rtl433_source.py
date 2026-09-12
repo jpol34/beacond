@@ -2,8 +2,11 @@
 from __future__ import annotations
 
 import json
+import logging
 import subprocess
 from collections.abc import Iterator
+
+logger = logging.getLogger(__name__)
 
 
 class Rtl433Source:
@@ -34,6 +37,10 @@ class Rtl433Source:
             try:
                 yield json.loads(line)
             except json.JSONDecodeError:
+                logger.warning(
+                    "Dropping malformed rtl_433 JSON line (truncated): %r",
+                    line[:200],
+                )
                 continue
 
 
