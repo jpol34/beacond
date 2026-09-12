@@ -4,3 +4,9 @@ line-length = 100
 
 [tool.ruff.lint]
 select = ["E", "F", "I", "W", "UP", "B", "SIM"]
+
+[tool.ruff.lint.flake8-bugbear]
+# FastAPI's dependency-injection pattern requires `Depends(...)` as an
+# argument default; B008 otherwise (correctly, for non-FastAPI code) flags
+# any function call in a default as a mutable-default-style footgun.
+extend-immutable-calls = ["fastapi.Depends", "fastapi.Header"]

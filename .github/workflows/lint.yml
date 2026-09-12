@@ -94,3 +94,43 @@ jobs:
           with backend.lock():
               backend.apply_migrations(backend.to_apply(migrations))
           "
+      - name: Verify old single-column ON CONFLICT still works after 0008 only
+        working-directory: ingest-api
+        run: |
+          python -c "
+          import os
+          import psycopg
+          from migrate import _psycopg3_url
+          from yoyo import get_backend, read_migrations
+
+          backend = get_backend(_psycopg3_url(os.environ['DATABASE_URL']))
+          migrations = read_migrations('migrations')
+
+          # Roll back to just after 0008 (the expand step) -- this is the
+          # PR1-only deployed state before PR5's contract migrations
+          # (0009/0010) land, so we confirm old-style single-column
+          # ON CONFLICT (identifier) still resolves against a live
+          # single-column primary key.
+          applied = backend.to_rollback(migrations)
+          post_0008 = [m for m in applied if m.id > '0008.composite-unique-indexes']
+          with backend.lock():
+              backend.rollback_migrations(post_0008)
+
+          with psycopg.connect(os.environ['DATABASE_URL']) as conn, conn.cursor() as cur:
+              cur.execute(
+                  \"SELECT pg_get_constraintdef(oid) FROM pg_constraint \"
+                  \"WHERE conname = 'sightings_pkey'\"
+              )
+              definition = cur.fetchone()[0]
+              assert 'site_id' not in definition, f'expected old single-column PK, got: {definition}'
+              cur.execute(
+                  \"INSERT INTO sightings (identifier, source_type, first_seen, last_seen, count) \"
+                  \"VALUES ('compat-check', 'wifi', 1, 1, 1) \"
+                  \"ON CONFLICT (identifier) DO UPDATE SET count = sightings.count + 1\"
+              )
+              conn.commit()
+          print('post-0008 compatibility check OK')
+
+          with backend.lock():
+              backend.apply_migrations(backend.to_apply(migrations))
+          "
