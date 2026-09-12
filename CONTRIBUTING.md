@@ -21,7 +21,7 @@ pip install -r requirements-dev.txt -r ingest-api/requirements.txt -r collector/
 
 ```bash
 ruff check .
-sqlfluff lint ingest-api/migrations/
+sqlfluff lint ingest-api/migrations/ ingest-api/migrations-post-soak/
 ```
 
 ## Running tests
@@ -33,11 +33,13 @@ pytest collector/tests/
 
 `ingest-api`'s tests need `DATABASE_URL`, `INGEST_API_KEY`, and
 `INGEST_COLLECTOR_KEY` set in the environment; see `ingest-api/.env.example`.
-The DB-backed tests (`test_events_db.py`) apply migrations to whatever
-`DATABASE_URL` points at and skip themselves automatically if no Postgres is
-reachable there -- run `docker compose up -d postgres` first to exercise
-them locally. The rest of the suite (auth, validation, `vendor.py`) doesn't
-need a database at all.
+The DB-backed tests (`test_events_db.py`, `test_auth_db.py`,
+`test_multisite_db.py`) apply migrations to whatever `DATABASE_URL` points
+at -- including the post-soak migrations in `migrations-post-soak/`, since
+the suite exercises the full feature's end state -- and skip themselves
+automatically if no Postgres is reachable there. Run
+`docker compose up -d postgres` first to exercise them locally. The rest of
+the suite (validation, `vendor.py`) doesn't need a database at all.
 
 ## Database migrations
 
@@ -92,13 +94,24 @@ worth knowing before writing a new one:
   since Postgres 12 given a validated matching `CHECK`), then drop the now
   redundant `CHECK`.
 
+## Deploying `ingest-api`
+
+`ingest-api/Dockerfile` starts uvicorn on `${PORT:-8000}`. Railway injects
+its own `PORT` value at deploy time and routes and health-checks against
+that value, not against 8000 -- if the container listens on a different
+port than Railway assigned, requests get `502 Application failed to
+respond` even though the container's own logs show a clean startup. Don't
+hardcode a port number in the start command; always read it from `PORT`
+with a fallback for local `docker compose` use, where `PORT` isn't set.
+
 ## Submitting changes
 
 1. Open an issue first for anything beyond a small fix, so we can agree on
    the approach.
 2. Keep PRs focused — one logical change per PR.
-3. Make sure `ruff check .`, `sqlfluff lint ingest-api/migrations/`, and both
-   test suites pass locally before opening a PR; CI runs the same checks.
+3. Make sure `ruff check .`, `sqlfluff lint ingest-api/migrations/
+   ingest-api/migrations-post-soak/`, and both test suites pass locally
+   before opening a PR; CI runs the same checks.
 4. Describe what changed and why in the PR description.
 
 ## Reporting security issues
