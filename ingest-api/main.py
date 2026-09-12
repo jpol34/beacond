@@ -1,12 +1,18 @@
+import hashlib
 import hmac
 import json
 import logging
 import os
+import random
+import threading
+import time
 from contextlib import contextmanager
+from dataclasses import dataclass
 from datetime import UTC, datetime
 from typing import Literal
 
 import psycopg
+from api_key_hash import hash_key
 from fastapi import Depends, FastAPI, Header, HTTPException
 from psycopg.rows import dict_row
 from psycopg_pool import ConnectionPool
@@ -16,15 +22,32 @@ from vendor import lookup_vendor
 logger = logging.getLogger(__name__)
 
 DATABASE_URL = os.environ["DATABASE_URL"]
-# Admin key: read + write, for the project owner's own querying/dashboard use.
-INGEST_API_KEY = os.environ["INGEST_API_KEY"]
-# Collector key: write-only, meant for the Pi's .env. Physical compromise of the
-# outdoor-mounted collector then only allows writing fake events, not reading
-# the full history of everything ever logged at the property.
-INGEST_COLLECTOR_KEY = os.environ["INGEST_COLLECTOR_KEY"]
+# Legacy env-var keys: transitional. If set, a request bearing one of these
+# resolves to a site-scoped `default` context (never all-sites) so today's
+# behavior and response shapes are unaffected. Both are now optional --
+# once an operator has moved to `manage_keys.py`-issued keys for everything,
+# they can be unset and this fallback stops applying (removed in PR6).
+INGEST_API_KEY = os.environ.get("INGEST_API_KEY")
+INGEST_COLLECTOR_KEY = os.environ.get("INGEST_COLLECTOR_KEY")
 
 MAX_EXTRA_BYTES = 4096
 MAX_BATCH_SIZE = 500
+
+# How long an api_keys row's resolved permissions are trusted before being
+# re-read from the DB. Bounds per-request DB round-trips against the
+# connection pool's max_size=10; caps revocation latency at this value,
+# which is acceptable for this threat model (a single-maintainer deployment,
+# not a multi-tenant SaaS with an SLA on key revocation).
+AUTH_CACHE_TTL_SECONDS = 30
+# `last_used_at` is an audit trail, not something read on any hot path --
+# writing it on every request would double the write load for no benefit,
+# so it's only refreshed at most this often per key.
+LAST_USED_THROTTLE_SECONDS = 300
+IDEMPOTENCY_KEY_TTL_SECONDS = 7 * 86400
+# Fraction of POST /events requests that also sweep expired idempotency
+# keys, so no separate cron is required for a typical deployment (an
+# operator who prefers a cron can use cleanup.py instead).
+IDEMPOTENCY_SWEEP_PROBABILITY = 0.01
 
 pool = ConnectionPool(DATABASE_URL, min_size=1, max_size=10, open=False)
 
@@ -47,25 +70,140 @@ def on_shutdown():
     pool.close()
 
 
-def _matches(candidate: str | None, expected: str) -> bool:
-    # A missing/empty candidate must never match, even if `expected` is itself
-    # somehow empty (e.g. a blank env var) -- otherwise an unauthenticated
-    # request with no x-api-key header at all would pass.
-    if not candidate:
-        return False
-    return hmac.compare_digest(candidate.encode(), expected.encode())
+@dataclass(frozen=True)
+class AuthContext:
+    site_id: int | None  # None means an all-sites key
+    site_slug: str | None
+    can_read: bool
+    can_write: bool
+    label: str
 
 
-def require_write_key(x_api_key: str | None = Header(default=None)):
-    """Accepts either the admin key or the write-only collector key."""
-    if not (_matches(x_api_key, INGEST_API_KEY) or _matches(x_api_key, INGEST_COLLECTOR_KEY)):
+_auth_cache: dict[str, tuple[float, AuthContext | None]] = {}
+_last_used_write_at: dict[str, float] = {}
+_cache_lock = threading.Lock()
+
+# A fixed dummy hash to compare against on any lookup miss, so a request
+# with an unrecognized key takes the same code path (one compare_digest
+# call) as one with a recognized-but-wrong key -- avoiding a timing
+# difference between "no such key" and "key exists but doesn't match".
+_DUMMY_HASH = hashlib.sha256(b"dummy").hexdigest()
+
+
+def _dummy_compare() -> None:
+    hmac.compare_digest(_DUMMY_HASH, _DUMMY_HASH[::-1])
+
+
+def _legacy_fallback(x_api_key: str) -> AuthContext | None:
+    matches_admin = INGEST_API_KEY is not None and hmac.compare_digest(
+        x_api_key.encode(), INGEST_API_KEY.encode()
+    )
+    matches_collector = INGEST_COLLECTOR_KEY is not None and hmac.compare_digest(
+        x_api_key.encode(), INGEST_COLLECTOR_KEY.encode()
+    )
+    if not (matches_admin or matches_collector):
+        return None
+
+    logger.warning(
+        "request authenticated via legacy env-var API key -- migrate to "
+        "manage_keys.py-issued keys (see `key import-env`); this fallback "
+        "will be removed"
+    )
+    with get_conn() as conn, conn.cursor(row_factory=dict_row) as cur:
+        cur.execute("SELECT id, slug FROM sites WHERE slug = 'default'")
+        site = cur.fetchone()
+    if site is None:
+        return None
+    return AuthContext(
+        site_id=site["id"],
+        site_slug=site["slug"],
+        can_read=matches_admin,
+        can_write=True,
+        label="legacy-admin" if matches_admin else "legacy-collector",
+    )
+
+
+def _touch_last_used(key_hash: str, last_used_at: int | None) -> None:
+    now_ts = int(time.time())
+    if last_used_at is not None and now_ts - last_used_at < LAST_USED_THROTTLE_SECONDS:
+        return
+    with _cache_lock:
+        last_write = _last_used_write_at.get(key_hash, 0)
+        if now_ts - last_write < LAST_USED_THROTTLE_SECONDS:
+            return
+        _last_used_write_at[key_hash] = now_ts
+    try:
+        with get_conn() as conn, conn.cursor() as cur:
+            cur.execute(
+                "UPDATE api_keys SET last_used_at = %s WHERE key_hash = %s",
+                (now_ts, key_hash),
+            )
+    except psycopg.Error:
+        # An audit-trail write failing should never break the request it
+        # rode in on, but it should be visible -- silently swallowing this
+        # would let key-usage auditing quietly go stale.
+        logger.warning("failed to update last_used_at for an api key", exc_info=True)
+
+
+def _resolve_api_key(x_api_key: str | None) -> AuthContext | None:
+    if not x_api_key:
+        _dummy_compare()
+        return None
+
+    key_hash = hash_key(x_api_key)
+    now = time.monotonic()
+    cached = _auth_cache.get(key_hash)
+    if cached is not None and now - cached[0] < AUTH_CACHE_TTL_SECONDS:
+        return cached[1]
+
+    with get_conn() as conn, conn.cursor(row_factory=dict_row) as cur:
+        cur.execute(
+            "SELECT ak.site_id, s.slug AS site_slug, ak.can_read, ak.can_write, "
+            "ak.key_label, ak.last_used_at "
+            "FROM api_keys ak LEFT JOIN sites s ON s.id = ak.site_id "
+            "WHERE ak.key_hash = %s AND ak.revoked_at IS NULL",
+            (key_hash,),
+        )
+        row = cur.fetchone()
+
+    if row is None:
+        ctx = _legacy_fallback(x_api_key)
+    else:
+        ctx = AuthContext(
+            site_id=row["site_id"],
+            site_slug=row["site_slug"],
+            can_read=row["can_read"],
+            can_write=row["can_write"],
+            label=row["key_label"],
+        )
+        _touch_last_used(key_hash, row["last_used_at"])
+
+    with _cache_lock:
+        _auth_cache[key_hash] = (now, ctx)
+    return ctx
+
+
+def require_write_key(x_api_key: str | None = Header(default=None)) -> AuthContext:
+    ctx = _resolve_api_key(x_api_key)
+    if ctx is None:
         raise HTTPException(status_code=401, detail="invalid api key")
+    # Unconditional, even though the `api_keys` CHECK constraint also
+    # enforces "no site means read-only" -- a write path should never rely
+    # on a single layer of defense against writing data with no site owner.
+    if ctx.site_id is None:
+        raise HTTPException(status_code=400, detail="all-sites keys cannot write")
+    if not ctx.can_write:
+        raise HTTPException(status_code=401, detail="key is read-only")
+    return ctx
 
 
-def require_read_key(x_api_key: str | None = Header(default=None)):
-    """Accepts only the admin key -- the collector key cannot read data back."""
-    if not _matches(x_api_key, INGEST_API_KEY):
+def require_read_key(x_api_key: str | None = Header(default=None)) -> AuthContext:
+    ctx = _resolve_api_key(x_api_key)
+    if ctx is None:
         raise HTTPException(status_code=401, detail="invalid api key")
+    if not ctx.can_read:
+        raise HTTPException(status_code=401, detail="key cannot read")
+    return ctx
 
 
 class Event(BaseModel):
@@ -96,15 +234,28 @@ def health():
     return {"status": "ok"}
 
 
-@app.post("/events", dependencies=[Depends(require_write_key)])
-def ingest_events(batch: EventBatch):
+@app.get("/me")
+def me(auth: AuthContext = Depends(require_read_key)):
+    return {
+        "site": auth.site_slug,
+        "label": auth.label,
+        "can_read": auth.can_read,
+        "can_write": auth.can_write,
+    }
+
+
+@app.post("/events")
+def ingest_events(batch: EventBatch, auth: AuthContext = Depends(require_write_key)):
     now = int(datetime.now(UTC).timestamp())
     key = batch.idempotency_key
+    site_id = auth.site_id
 
     with get_conn() as conn, conn.cursor(row_factory=dict_row) as cur:
         if key:
             cur.execute(
-                "SELECT response FROM idempotency_keys WHERE idempotency_key = %s", (key,)
+                "SELECT response FROM idempotency_keys "
+                "WHERE site_id = %s AND idempotency_key = %s",
+                (site_id, key),
             )
             existing = cur.fetchone()
             if existing:
@@ -117,23 +268,23 @@ def ingest_events(batch: EventBatch):
             for idx, e in enumerate(batch.events):  # noqa: B007 -- idx used in except below
                 ts = e.ts or now
                 cur.execute(
-                    "INSERT INTO raw_events (ts, source_type, identifier, rssi, extra) "
-                    "VALUES (%s, %s, %s, %s, %s)",
-                    (ts, e.source_type, e.identifier, e.rssi, json.dumps(e.extra or {})),
+                    "INSERT INTO raw_events (ts, source_type, identifier, rssi, extra, site_id) "
+                    "VALUES (%s, %s, %s, %s, %s, %s)",
+                    (ts, e.source_type, e.identifier, e.rssi, json.dumps(e.extra or {}), site_id),
                 )
                 vendor = lookup_vendor(e.identifier) if e.source_type in ("wifi", "ble") else None
                 cur.execute(
                     """
                     INSERT INTO sightings
-                        (identifier, source_type, first_seen, last_seen, count, vendor)
-                    VALUES (%s, %s, %s, %s, 1, %s)
-                    ON CONFLICT (identifier) DO UPDATE SET
+                        (identifier, source_type, first_seen, last_seen, count, vendor, site_id)
+                    VALUES (%s, %s, %s, %s, 1, %s, %s)
+                    ON CONFLICT (site_id, identifier) DO UPDATE SET
                         last_seen = GREATEST(sightings.last_seen, EXCLUDED.last_seen),
                         first_seen = LEAST(sightings.first_seen, EXCLUDED.first_seen),
                         count = sightings.count + 1,
                         vendor = COALESCE(EXCLUDED.vendor, sightings.vendor)
                     """,
-                    (e.identifier, e.source_type, ts, ts, vendor),
+                    (e.identifier, e.source_type, ts, ts, vendor, site_id),
                 )
         except psycopg.Error as exc:
             # The connection pool's `with conn:` context already rolls back the
@@ -148,70 +299,186 @@ def ingest_events(batch: EventBatch):
         response = {"ingested": len(batch.events)}
         if key:
             cur.execute(
-                "INSERT INTO idempotency_keys (idempotency_key, created_at, response) "
-                "VALUES (%s, %s, %s) ON CONFLICT (idempotency_key) DO NOTHING",
-                (key, now, json.dumps(response)),
+                "INSERT INTO idempotency_keys (idempotency_key, created_at, response, site_id) "
+                "VALUES (%s, %s, %s, %s) "
+                "ON CONFLICT (site_id, idempotency_key) DO NOTHING",
+                (key, now, json.dumps(response), site_id),
             )
+        if random.random() < IDEMPOTENCY_SWEEP_PROBABILITY:
+            cutoff = now - IDEMPOTENCY_KEY_TTL_SECONDS
+            cur.execute("DELETE FROM idempotency_keys WHERE created_at < %s", (cutoff,))
     return response
 
 
-@app.get("/sightings", dependencies=[Depends(require_read_key)])
-def list_sightings(source_type: str | None = None, limit: int = 200):
-    query = "SELECT identifier, source_type, first_seen, last_seen, count, vendor FROM sightings"
-    params: tuple = ()
+def _check_site_filter(auth: AuthContext, site: str | None) -> None:
+    if auth.site_id is not None and site is not None and site != auth.site_slug:
+        raise HTTPException(
+            status_code=400,
+            detail="this key is scoped to one site and cannot filter by another",
+        )
+
+
+def _scoped_list_query(
+    *,
+    table: str,
+    columns: str,
+    auth: AuthContext,
+    site: str | None,
+    source_type: str | None,
+    order_by: str,
+    limit: int,
+) -> tuple[str, list]:
+    conditions: list[str] = []
+    params: list = []
+
+    if auth.site_id is not None:
+        query = f"SELECT {columns} FROM {table}"
+        conditions.append("site_id = %s")
+        params.append(auth.site_id)
+    else:
+        # Only an all-sites key's query needs the join to label rows -- a
+        # site-scoped key already knows its own slug, so that hot
+        # ORDER BY ... LIMIT path shouldn't pay for a join it doesn't need.
+        query = (
+            f"SELECT {columns}, sites.slug AS site FROM {table} "
+            f"JOIN sites ON sites.id = {table}.site_id"
+        )
+        if site:
+            conditions.append("sites.slug = %s")
+            params.append(site)
+
     if source_type:
-        query += " WHERE source_type = %s"
-        params = (source_type,)
-    query += " ORDER BY last_seen DESC LIMIT %s"
-    params = params + (limit,)
+        conditions.append("source_type = %s")
+        params.append(source_type)
+
+    if conditions:
+        query += " WHERE " + " AND ".join(conditions)
+    query += f" ORDER BY {order_by} LIMIT %s"
+    params.append(limit)
+    return query, params
+
+
+@app.get("/sightings")
+def list_sightings(
+    source_type: str | None = None,
+    limit: int = 200,
+    site: str | None = None,
+    auth: AuthContext = Depends(require_read_key),
+):
+    _check_site_filter(auth, site)
+    query, params = _scoped_list_query(
+        table="sightings",
+        columns="identifier, source_type, first_seen, last_seen, count, vendor",
+        auth=auth,
+        site=site,
+        source_type=source_type,
+        order_by="last_seen DESC",
+        limit=limit,
+    )
+
     with get_conn() as conn, conn.cursor(row_factory=dict_row) as cur:
         cur.execute(query, params)
         rows = cur.fetchall()
+
+    if auth.site_id is not None:
+        for row in rows:
+            row["site"] = auth.site_slug
     return rows
 
 
-@app.get("/stats", dependencies=[Depends(require_read_key)])
-def stats():
-    now = int(datetime.now(UTC).timestamp())
-    day_ago = now - 86400
+@app.get("/events")
+def list_events(
+    source_type: str | None = None,
+    limit: int = 200,
+    site: str | None = None,
+    auth: AuthContext = Depends(require_read_key),
+):
+    _check_site_filter(auth, site)
+    query, params = _scoped_list_query(
+        table="raw_events",
+        columns="id, ts, source_type, identifier, rssi, extra",
+        auth=auth,
+        site=site,
+        source_type=source_type,
+        order_by="ts DESC",
+        limit=limit,
+    )
+
     with get_conn() as conn, conn.cursor(row_factory=dict_row) as cur:
-        cur.execute("SELECT COUNT(*) AS total FROM sightings")
-        total_devices = cur.fetchone()["total"]
+        cur.execute(query, params)
+        rows = cur.fetchall()
 
-        cur.execute(
-            "SELECT source_type, COUNT(*) AS device_count FROM sightings GROUP BY source_type"
-        )
-        devices_by_type = cur.fetchall()
+    if auth.site_id is not None:
+        for row in rows:
+            row["site"] = auth.site_slug
+    return rows
 
-        cur.execute(
-            "SELECT COUNT(*) AS total FROM raw_events WHERE ts >= %s", (day_ago,)
-        )
-        events_last_24h = cur.fetchone()["total"]
 
-        cur.execute(
-            "SELECT COUNT(DISTINCT identifier) AS total FROM raw_events WHERE ts >= %s",
-            (day_ago,),
-        )
-        unique_devices_last_24h = cur.fetchone()["total"]
-
-    return {
-        "total_devices": total_devices,
-        "devices_by_type": devices_by_type,
-        "events_last_24h": events_last_24h,
-        "unique_devices_last_24h": unique_devices_last_24h,
+def _compute_stats_by_site(cur, day_ago: int) -> dict[int, dict]:
+    cur.execute("SELECT id, slug FROM sites")
+    by_site = {
+        row["id"]: {
+            "site": row["slug"],
+            "total_devices": 0,
+            "devices_by_type": [],
+            "events_last_24h": 0,
+            "unique_devices_last_24h": 0,
+        }
+        for row in cur.fetchall()
     }
 
+    cur.execute("SELECT site_id, COUNT(*) AS total FROM sightings GROUP BY site_id")
+    for row in cur.fetchall():
+        if row["site_id"] in by_site:
+            by_site[row["site_id"]]["total_devices"] = row["total"]
 
-@app.get("/events", dependencies=[Depends(require_read_key)])
-def list_events(source_type: str | None = None, limit: int = 200):
-    query = "SELECT id, ts, source_type, identifier, rssi, extra FROM raw_events"
-    params: tuple = ()
-    if source_type:
-        query += " WHERE source_type = %s"
-        params = (source_type,)
-    query += " ORDER BY ts DESC LIMIT %s"
-    params = params + (limit,)
+    cur.execute(
+        "SELECT site_id, source_type, COUNT(*) AS device_count "
+        "FROM sightings GROUP BY site_id, source_type"
+    )
+    for row in cur.fetchall():
+        if row["site_id"] in by_site:
+            by_site[row["site_id"]]["devices_by_type"].append(
+                {"source_type": row["source_type"], "device_count": row["device_count"]}
+            )
+
+    cur.execute(
+        "SELECT site_id, COUNT(*) AS total FROM raw_events WHERE ts >= %s GROUP BY site_id",
+        (day_ago,),
+    )
+    for row in cur.fetchall():
+        if row["site_id"] in by_site:
+            by_site[row["site_id"]]["events_last_24h"] = row["total"]
+
+    cur.execute(
+        "SELECT site_id, COUNT(DISTINCT identifier) AS total FROM raw_events "
+        "WHERE ts >= %s GROUP BY site_id",
+        (day_ago,),
+    )
+    for row in cur.fetchall():
+        if row["site_id"] in by_site:
+            by_site[row["site_id"]]["unique_devices_last_24h"] = row["total"]
+
+    return by_site
+
+
+@app.get("/stats")
+def stats(site: str | None = None, auth: AuthContext = Depends(require_read_key)):
+    now = int(datetime.now(UTC).timestamp())
+    day_ago = now - 86400
+
     with get_conn() as conn, conn.cursor(row_factory=dict_row) as cur:
-        cur.execute(query, params)
-        rows = cur.fetchall()
-    return rows
+        by_site = _compute_stats_by_site(cur, day_ago)
+
+    if auth.site_id is not None:
+        result = by_site.get(auth.site_id, {}).copy()
+        result.setdefault("site", auth.site_slug)
+        return result
+
+    if site:
+        for entry in by_site.values():
+            if entry["site"] == site:
+                return entry
+        raise HTTPException(status_code=404, detail=f"no such site: {site!r}")
+
+    return {"sites": list(by_site.values())}

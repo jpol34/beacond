@@ -1,16 +1,33 @@
 # beacond
 
-Passive RF metadata collector, currently built around a single-site deployment.
-Listens for WiFi and BLE advertisement/beacon frames and 315/433MHz TPMS
-broadcasts from devices and vehicles that come within range, and logs metadata
-only — identifiers, signal strength, and timing. No communications content is
-captured or decoded.
+Passive RF metadata collector. Listens for WiFi and BLE advertisement/beacon
+frames and 315/433MHz TPMS broadcasts from devices and vehicles that come
+within range, and logs metadata only — identifiers, signal strength, and
+timing. No communications content is captured or decoded.
 
-Running more than one site today means running a separate instance of the
-stack per site (own deployment, own Postgres, own API keys) — there's no
-built-in multi-site data model yet (no `site_id` on events/sightings), so a
-shared backend serving several physical locations isn't supported out of the
-box.
+## Multi-site support
+
+A single `ingest-api` deployment can serve multiple physical sites, each with
+its own isolated data and API keys. See `ingest-api/manage_keys.py`:
+
+```bash
+# One-time: create a site and issue it a read+write key.
+python manage_keys.py site create warehouse-2 --display-name "Warehouse 2"
+python manage_keys.py key create --site warehouse-2 --label "warehouse-2-collector"
+
+# A key scoped to one site only ever sees that site's data. A read-only
+# key spanning every site (for a dashboard) is opt-in:
+python manage_keys.py key create --all-sites --read --label "dashboard"
+```
+
+Existing single-site deployments are largely unaffected: the legacy
+`INGEST_API_KEY`/`INGEST_COLLECTOR_KEY` env vars keep working (imported as
+site-scoped keys on a `default` site — see `ingest-api/.env.example`), and a
+site-scoped key keeps every field of today's response shape. Rows from
+`GET /sightings`/`GET /events` and `GET /stats` do gain one new `site` field
+each — a strict schema check on the client side would need to allow for it.
+Don't create a second site until migration `0009` has landed on your
+deployment — see the migration gotchas in `CONTRIBUTING.md` for why.
 
 ## Components
 

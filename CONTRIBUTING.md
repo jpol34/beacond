@@ -50,6 +50,48 @@ opening a PR that adds one. CI applies the full migration chain and then
 rolls it back to verify this. New SQL migrations are linted with `sqlfluff`
 per the command above.
 
+A few gotchas hit while building the multi-site migrations (0004-0010),
+worth knowing before writing a new one:
+
+- **sqlfluff's line limit for SQL is 80 characters**, not the 100 `ruff`
+  uses for Python (`.sqlfluff` has no `max_line_length` override, so it
+  defaults to 80). Its `RF04` rule also rejects column names that collide
+  with SQL keywords (`name`, `prefix`, `label` all fail lint) — prefer a
+  qualified name (`display_name`, `key_prefix`, `key_label`).
+- **`sqlfluff fix --force` will auto-fix most indentation/keyword-newline
+  violations** (`LT02`, `LT14`) — run it before hand-fixing formatting.
+- **A breaking primary-key change should use expand-contract, not an
+  atomic swap.** Postgres's `ON CONFLICT (col_a, col_b)` infers its arbiter
+  from *any* unique index matching those columns, not necessarily the
+  primary key. That means you can (1) additively create the new composite
+  unique index in one migration, (2) ship app code targeting it with *no*
+  migration and *no* write-error window, then (3) promote it to the
+  primary key later with `ALTER TABLE ... ADD CONSTRAINT ... PRIMARY KEY
+  USING INDEX <name>` (catalog-only, no table rewrite) once old code is
+  gone. Scheduling the PK swap before the app-code deploy causes an outage.
+- **`PRIMARY KEY USING INDEX` renames the index to the constraint's name.**
+  A migration or application code that refers to the index by its original
+  name will break the moment that migration lands — check constraint
+  *composition* (e.g. via `pg_get_constraintdef(oid)`), never by name, if
+  the check needs to survive across that migration. And the promoting
+  migration's rollback must recreate the original index under its original
+  name *before* restoring the old constraint, or the next migration's
+  rollback (which expects that index to exist) will fail.
+- **Prefer `pg_get_constraintdef(oid)`** for any migration or CLI code that
+  needs to introspect a constraint's shape, over hand-rolled joins across
+  `pg_constraint`/`pg_attribute`/`unnest(conkey)`. A missed join condition
+  in the latter fails silently with a wrong answer, not an error.
+- **A nullable boolean in a `CHECK` constraint evaluates to `NULL`, which
+  Postgres treats as passing.** Any column a `CHECK` constraint depends on
+  must be `NOT NULL`, or the check can be silently bypassed.
+- **Adding a column with a non-null `DEFAULT` doesn't rewrite or lock the
+  table** (Postgres 11+). The safe sequence for a new required column is:
+  add it nullable with a default, backfill (a no-op if the default already
+  covers every row), add `CHECK (col IS NOT NULL) NOT VALID`, `VALIDATE
+  CONSTRAINT` (scans without blocking writes), then `SET NOT NULL` (cheap
+  since Postgres 12 given a validated matching `CHECK`), then drop the now
+  redundant `CHECK`.
+
 ## Submitting changes
 
 1. Open an issue first for anything beyond a small fix, so we can agree on
