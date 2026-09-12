@@ -27,6 +27,10 @@ concerns include (but aren't limited to):
 - SQL injection or other data-layer vulnerabilities.
 - Anything that would let one deployment's collector key read data it
   shouldn't, or let an unauthenticated request write/read data.
+- In a multi-site deployment: anything that lets one site's key read or
+  write another site's data, or lets an all-sites (dashboard) key write at
+  all — `site_id` is always resolved server-side from the presented API
+  key and is never accepted as client input on a write path.
 
 Issues in third-party dependencies (Kismet, rtl_433, FastAPI, etc.) should be
 reported to those projects directly, unless this project's use of them
