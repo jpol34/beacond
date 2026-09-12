@@ -8,6 +8,7 @@ Usage:
 from __future__ import annotations
 
 import argparse
+import logging
 import os
 import time
 
@@ -18,8 +19,11 @@ from rtl433_source import Rtl433ReplaySource, Rtl433Source
 from uploader import Uploader
 
 load_dotenv()
+logging.basicConfig(level=logging.INFO, format="%(asctime)s %(levelname)s %(name)s: %(message)s")
 
-POLL_INTERVAL_SECONDS = 10
+POLL_INTERVAL_SECONDS = int(os.environ.get("POLL_INTERVAL_SECONDS", "10"))
+TPMS_FREQUENCY = os.environ.get("TPMS_FREQUENCY", "315M")
+UPLOAD_BATCH_SIZE = int(os.environ.get("UPLOAD_BATCH_SIZE", "50"))
 
 
 def run(kismet_source, rtl433_source, uploader: Uploader) -> None:
@@ -47,7 +51,7 @@ def main() -> None:
 
     api_url = os.environ["INGEST_API_URL"]
     api_key = os.environ["INGEST_COLLECTOR_KEY"]
-    uploader = Uploader(api_url, api_key)
+    uploader = Uploader(api_url, api_key, batch_size=UPLOAD_BATCH_SIZE)
 
     if args.live:
         kismet = KismetSource(
@@ -55,7 +59,7 @@ def main() -> None:
             username=os.environ["KISMET_USER"],
             password=os.environ["KISMET_PASS"],
         )
-        with Rtl433Source() as rtl433:
+        with Rtl433Source(frequency=TPMS_FREQUENCY) as rtl433:
             while True:
                 run(kismet, rtl433, uploader)
                 time.sleep(POLL_INTERVAL_SECONDS)

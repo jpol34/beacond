@@ -6,6 +6,10 @@ Pi is set up -- Kismet's field set has shifted across versions before.
 """
 from __future__ import annotations
 
+import logging
+
+logger = logging.getLogger(__name__)
+
 
 def _get(d: dict, *keys: str, default=None):
     for k in keys:
@@ -17,6 +21,11 @@ def _get(d: dict, *keys: str, default=None):
 def normalize_kismet_device(device: dict) -> dict | None:
     mac = _get(device, "kismet.device.base.macaddr")
     if not mac:
+        logger.warning(
+            "Dropping Kismet device with no kismet.device.base.macaddr field "
+            "-- Kismet's field set may have drifted from what normalize.py expects: %r",
+            device,
+        )
         return None
 
     phy = _get(device, "kismet.device.base.phyname", default="")
@@ -48,6 +57,7 @@ def normalize_kismet_device(device: dict) -> dict | None:
 def normalize_rtl433_reading(reading: dict) -> dict | None:
     sensor_id = _get(reading, "id")
     if sensor_id is None:
+        logger.warning("Dropping rtl_433 reading with no 'id' field: %r", reading)
         return None
 
     rssi = _get(reading, "rssi")

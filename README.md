@@ -1,9 +1,16 @@
 # beacond
 
-Passive RF metadata collector for a single property. Listens for WiFi and BLE
-advertisement/beacon frames and 315/433MHz TPMS broadcasts from devices and
-vehicles that come within range, and logs metadata only — identifiers, signal
-strength, and timing. No communications content is captured or decoded.
+Passive RF metadata collector, currently built around a single-site deployment.
+Listens for WiFi and BLE advertisement/beacon frames and 315/433MHz TPMS
+broadcasts from devices and vehicles that come within range, and logs metadata
+only — identifiers, signal strength, and timing. No communications content is
+captured or decoded.
+
+Running more than one site today means running a separate instance of the
+stack per site (own deployment, own Postgres, own API keys) — there's no
+built-in multi-site data model yet (no `site_id` on events/sightings), so a
+shared backend serving several physical locations isn't supported out of the
+box.
 
 ## Components
 
@@ -24,6 +31,30 @@ strength, and timing. No communications content is captured or decoded.
 
 ## Status
 
-Cloud ingest API is live at `api.beacond.com`. The collector script is built
-and tested end-to-end against the live API using replay fixtures. Pi hardware
-is on order; see `docs/PI_SETUP.md` to provision it on arrival.
+The maintainer's own instance is deployed on Railway at `api.beacond.com`;
+that domain and the `docs/PI_SETUP.md` walkthrough are written from that
+deployment as a worked example — replace the domain, paths, and interface
+names with your own when standing up a separate instance. The collector
+script is tested end-to-end against a live API using replay fixtures, so you
+can validate a deployment before hardware is attached.
+
+## Privacy & legal
+
+This project passively logs identifiers (WiFi/BLE MAC addresses, TPMS sensor
+IDs), signal strength, and timing for any device or vehicle that comes within
+range of the receiving hardware — including devices belonging to people who
+have not consented to being logged. No communications content is captured,
+but device/vehicle identifiers are still personal data in many jurisdictions.
+
+Laws governing passive RF monitoring, MAC address collection, and wiretapping
+vary significantly by country, state, and locality, and this project does not
+constitute legal advice. If you deploy this, you are responsible for
+understanding and complying with the laws that apply to your location and use
+case, including any applicable data retention, notice, or consent
+requirements.
+
+## Contributing
+
+See [CONTRIBUTING.md](CONTRIBUTING.md) for local setup, running tests/lint,
+and how to submit changes. Found a security issue? See
+[SECURITY.md](SECURITY.md) instead of opening a public issue.
