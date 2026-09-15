@@ -49,6 +49,29 @@ function formatTimestamp(ts: number | null): string {
   return new Date(ts * 1000).toLocaleString()
 }
 
+function formatSourceType(sourceType: string): string {
+  if (sourceType === 'ble') return 'BLE'
+  if (sourceType === 'tpms') return 'TPMS'
+  if (sourceType === 'wifi') return 'WiFi'
+  return sourceType
+}
+
+const SORT_FIELD_LABELS: Record<string, string> = {
+  identifier: 'Identifier',
+  source_type: 'Source type',
+  first_seen: 'First seen',
+  last_seen: 'Last seen',
+  count: 'Count',
+  vendor: 'Vendor',
+  id: 'ID',
+  ts: 'Timestamp',
+  rssi: 'RSSI',
+}
+
+function formatFieldLabel(field: string): string {
+  return SORT_FIELD_LABELS[field] ?? field
+}
+
 function History() {
   const [view, setView] = useState<View>('sightings')
   const [identifier, setIdentifier] = useState('')
@@ -176,9 +199,9 @@ function History() {
             onChange={(e) => setSourceType(e.target.value)}
           >
             <option value="">Any</option>
-            <option value="wifi">wifi</option>
-            <option value="ble">ble</option>
-            <option value="tpms">tpms</option>
+            <option value="wifi">WiFi</option>
+            <option value="ble">BLE</option>
+            <option value="tpms">TPMS</option>
           </select>
         </div>
 
@@ -207,7 +230,7 @@ function History() {
           <select id="history-sort" value={sort} onChange={(e) => setSort(e.target.value)}>
             {sortFields.map((field) => (
               <option key={field} value={field}>
-                {field}
+                {formatFieldLabel(field)}
               </option>
             ))}
           </select>
@@ -267,7 +290,7 @@ function History() {
                   ? (rows as SightingRow[]).map((row) => (
                       <tr key={row.identifier}>
                         <td>{row.identifier}</td>
-                        <td>{row.source_type}</td>
+                        <td>{formatSourceType(row.source_type)}</td>
                         <td>{row.vendor ?? ''}</td>
                         <td>{formatTimestamp(row.first_seen)}</td>
                         <td>{formatTimestamp(row.last_seen)}</td>
@@ -277,7 +300,7 @@ function History() {
                   : (rows as EventRow[]).map((row) => (
                       <tr key={row.id}>
                         <td>{formatTimestamp(row.ts)}</td>
-                        <td>{row.source_type}</td>
+                        <td>{formatSourceType(row.source_type)}</td>
                         <td>{row.identifier}</td>
                         <td>{row.rssi ?? ''}</td>
                       </tr>
