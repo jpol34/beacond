@@ -20,6 +20,7 @@ from fastapi.staticfiles import StaticFiles
 from psycopg.rows import dict_row
 from psycopg_pool import ConnectionPool
 from pydantic import BaseModel, Field, field_validator
+from query_helpers import InvalidSortField, build_list_query
 from starlette.middleware.sessions import SessionMiddleware
 from vendor import lookup_vendor
 
@@ -36,6 +37,14 @@ INGEST_COLLECTOR_KEY = os.environ.get("INGEST_COLLECTOR_KEY")
 
 MAX_EXTRA_BYTES = 4096
 MAX_BATCH_SIZE = 500
+
+# GET /ui/sightings and GET /ui/events (session-gated history browsing).
+UI_HISTORY_DEFAULT_LIMIT = 50
+UI_HISTORY_MAX_LIMIT = 500
+UI_SIGHTINGS_SORT_FIELDS = frozenset(
+    {"identifier", "source_type", "first_seen", "last_seen", "count", "vendor"}
+)
+UI_EVENTS_SORT_FIELDS = frozenset({"id", "ts", "source_type", "identifier", "rssi"})
 
 # How long an api_keys row's resolved permissions are trusted before being
 # re-read from the DB. Bounds per-request DB round-trips against the
@@ -428,6 +437,115 @@ def list_events(
         for row in rows:
             row["site"] = auth.site_slug
     return rows
+
+
+def _run_ui_history_query(
+    *,
+    table: str,
+    columns: str,
+    conditions: list[tuple[str, object]],
+    sort: str,
+    dir: str,
+    allowed_sort_fields: frozenset[str],
+    limit: int,
+    offset: int,
+) -> dict:
+    try:
+        rows_query, rows_params, count_query, count_params = build_list_query(
+            table=table,
+            columns=columns,
+            conditions=conditions,
+            sort=sort,
+            dir=dir,
+            allowed_sort_fields=allowed_sort_fields,
+            limit=max(1, min(limit, UI_HISTORY_MAX_LIMIT)),
+            offset=max(0, offset),
+        )
+    except InvalidSortField as exc:
+        raise HTTPException(status_code=400, detail=f"invalid sort field: {exc}") from exc
+
+    with get_conn() as conn, conn.cursor(row_factory=dict_row) as cur:
+        cur.execute(rows_query, rows_params)
+        rows = cur.fetchall()
+        cur.execute(count_query, count_params)
+        total = cur.fetchone()["total"]
+
+    return {"rows": rows, "total": total}
+
+
+@app.get("/ui/sightings", dependencies=[Depends(ui_auth.require_ui_session)])
+def ui_list_sightings(
+    identifier: str | None = None,
+    vendor: str | None = None,
+    source_type: str | None = None,
+    first_seen_from: int | None = None,
+    first_seen_to: int | None = None,
+    last_seen_from: int | None = None,
+    last_seen_to: int | None = None,
+    sort: str = "last_seen",
+    dir: str = "desc",
+    limit: int = UI_HISTORY_DEFAULT_LIMIT,
+    offset: int = 0,
+):
+    conditions: list[tuple[str, object]] = []
+    if identifier:
+        conditions.append(("identifier ILIKE %s", f"%{identifier}%"))
+    if vendor:
+        conditions.append(("vendor ILIKE %s", f"%{vendor}%"))
+    if source_type:
+        conditions.append(("source_type = %s", source_type))
+    if first_seen_from is not None:
+        conditions.append(("first_seen >= %s", first_seen_from))
+    if first_seen_to is not None:
+        conditions.append(("first_seen <= %s", first_seen_to))
+    if last_seen_from is not None:
+        conditions.append(("last_seen >= %s", last_seen_from))
+    if last_seen_to is not None:
+        conditions.append(("last_seen <= %s", last_seen_to))
+
+    return _run_ui_history_query(
+        table="sightings",
+        columns="identifier, source_type, first_seen, last_seen, count, vendor",
+        conditions=conditions,
+        sort=sort,
+        dir=dir,
+        allowed_sort_fields=UI_SIGHTINGS_SORT_FIELDS,
+        limit=limit,
+        offset=offset,
+    )
+
+
+@app.get("/ui/events", dependencies=[Depends(ui_auth.require_ui_session)])
+def ui_list_events(
+    identifier: str | None = None,
+    source_type: str | None = None,
+    ts_from: int | None = None,
+    ts_to: int | None = None,
+    sort: str = "ts",
+    dir: str = "desc",
+    limit: int = UI_HISTORY_DEFAULT_LIMIT,
+    offset: int = 0,
+):
+    conditions: list[tuple[str, object]] = []
+    if identifier:
+        conditions.append(("identifier ILIKE %s", f"%{identifier}%"))
+    if source_type:
+        conditions.append(("source_type = %s", source_type))
+    if ts_from is not None:
+        conditions.append(("ts >= %s", ts_from))
+    if ts_to is not None:
+        conditions.append(("ts <= %s", ts_to))
+
+    return _run_ui_history_query(
+        table="raw_events",
+        columns="id, ts, source_type, identifier, rssi, extra",
+        conditions=conditions,
+        sort=sort,
+        dir=dir,
+        allowed_sort_fields=UI_EVENTS_SORT_FIELDS,
+        limit=limit,
+        offset=offset,
+    )
 
 
 def _compute_stats_by_site(cur, day_ago: int) -> dict[int, dict]:
