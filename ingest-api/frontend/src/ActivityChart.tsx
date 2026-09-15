@@ -1,14 +1,21 @@
 import { useMemo } from 'react'
+import './ActivityChart.css'
 
 const WINDOW_MINUTES = 60
 const BUCKET_SECONDS = 60
 const SOURCE_TYPES = ['wifi', 'ble', 'tpms'] as const
 
-const SOURCE_COLORS: Record<(typeof SOURCE_TYPES)[number], string> = {
-  wifi: '#4f7cff',
-  ble: '#33b17a',
-  tpms: '#e0a72a',
+// CSS custom property names, not literal colors — consumed via var() so the
+// waterfall stays on the token system from tokens.css.
+const SOURCE_COLOR_VARS: Record<(typeof SOURCE_TYPES)[number], string> = {
+  wifi: 'var(--wifi)',
+  ble: 'var(--ble)',
+  tpms: 'var(--tpms)',
 }
+
+// Floor so a zero-count minute still reads as a dim cell in the grid rather
+// than vanishing into the surface background.
+const MIN_INTENSITY = 0.08
 
 export interface ActivityBucket {
   bucket: number
@@ -60,20 +67,22 @@ function buildWindow(buckets: ActivityBucket[]): {
 function ActivityChart({ buckets }: ActivityChartProps) {
   const { bucketStarts, countsByBucket } = useMemo(() => buildWindow(buckets), [buckets])
 
-  const maxTotal = useMemo(
-    () =>
-      Math.max(
-        1,
-        ...bucketStarts.map((b) => {
-          const counts = countsByBucket.get(b)!
-          return SOURCE_TYPES.reduce((sum, t) => sum + counts[t], 0)
-        })
-      ),
-    [bucketStarts, countsByBucket]
-  )
-
-  const chartHeight = 120
-  const barWidth = 100 / bucketStarts.length
+  // Each source type's row is scaled against its own peak rather than a
+  // shared maximum, so a quiet BLE row still shows visible contrast instead
+  // of washing out next to a busy WiFi row.
+  const maxByType = useMemo(() => {
+    const maxes = Object.fromEntries(SOURCE_TYPES.map((t) => [t, 1])) as Record<
+      (typeof SOURCE_TYPES)[number],
+      number
+    >
+    for (const b of bucketStarts) {
+      const counts = countsByBucket.get(b)!
+      for (const t of SOURCE_TYPES) {
+        maxes[t] = Math.max(maxes[t], counts[t])
+      }
+    }
+    return maxes
+  }, [bucketStarts, countsByBucket])
 
   return (
     <div className="activity-chart">
@@ -82,49 +91,33 @@ function ActivityChart({ buckets }: ActivityChartProps) {
         <ul className="activity-chart-legend">
           {SOURCE_TYPES.map((t) => (
             <li key={t}>
-              <span className="legend-swatch" style={{ backgroundColor: SOURCE_COLORS[t] }} />
+              <span className="legend-swatch" style={{ backgroundColor: SOURCE_COLOR_VARS[t] }} />
               {formatSourceType(t)}
             </li>
           ))}
         </ul>
       </div>
-      <svg
-        className="activity-chart-svg"
-        style={{ width: '100%', height: chartHeight }}
-        viewBox={`0 0 100 ${chartHeight}`}
-        preserveAspectRatio="none"
+      <div
+        className="activity-waterfall"
+        style={{ gridTemplateColumns: `repeat(${bucketStarts.length || 1}, 1fr)` }}
         role="img"
-        aria-label="Stacked bar chart of events per minute over the last hour, by source type"
+        aria-label="Waterfall of events per minute over the last hour, by source type, encoded as color intensity"
       >
-        {bucketStarts.map((bucketStart, i) => {
-          const counts = countsByBucket.get(bucketStart)!
-          let yOffset = chartHeight
-          return (
-            <g key={bucketStart}>
-              {SOURCE_TYPES.map((t) => {
-                const count = counts[t]
-                if (count === 0) return null
-                const barHeight = (count / maxTotal) * chartHeight
-                yOffset -= barHeight
-                return (
-                  <rect
-                    key={t}
-                    x={i * barWidth}
-                    y={yOffset}
-                    width={Math.max(barWidth - 0.15, 0)}
-                    height={barHeight}
-                    fill={SOURCE_COLORS[t]}
-                  >
-                    <title>
-                      {formatBucketLabel(bucketStart)} · {formatSourceType(t)}: {count}
-                    </title>
-                  </rect>
-                )
-              })}
-            </g>
-          )
-        })}
-      </svg>
+        {SOURCE_TYPES.map((t) =>
+          bucketStarts.map((bucketStart) => {
+            const count = countsByBucket.get(bucketStart)![t]
+            const intensity = count === 0 ? 0 : MIN_INTENSITY + (1 - MIN_INTENSITY) * (count / maxByType[t])
+            return (
+              <div
+                key={`${t}-${bucketStart}`}
+                className="activity-waterfall-cell"
+                style={{ backgroundColor: SOURCE_COLOR_VARS[t], opacity: intensity }}
+                title={`${formatBucketLabel(bucketStart)} · ${formatSourceType(t)}: ${count}`}
+              />
+            )
+          })
+        )}
+      </div>
       <div className="activity-chart-axis">
         <span>{bucketStarts.length > 0 ? formatBucketLabel(bucketStarts[0]) : ''}</span>
         <span>
