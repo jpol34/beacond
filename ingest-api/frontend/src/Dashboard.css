@@ -8,8 +8,7 @@
   font-size: 0.85rem;
   font-weight: 600;
   color: var(--text-dim);
-  text-transform: uppercase;
-  letter-spacing: 0.06em;
+  letter-spacing: 0.02em;
 }
 
 /* Hero: the page's visual anchor. */
@@ -106,8 +105,7 @@
 .stat-label {
   font-size: 0.75rem;
   color: var(--text-dim);
-  text-transform: uppercase;
-  letter-spacing: 0.04em;
+  letter-spacing: 0.02em;
 }
 
 .device-type-list {
@@ -132,8 +130,7 @@
   font-size: 0.85rem;
   font-weight: 600;
   color: var(--text-dim);
-  text-transform: uppercase;
-  letter-spacing: 0.04em;
+  letter-spacing: 0.02em;
   margin-bottom: 0.6rem;
 }
 
@@ -160,8 +157,7 @@
   color: var(--text-dim);
   font-weight: 500;
   font-size: 0.75rem;
-  text-transform: uppercase;
-  letter-spacing: 0.04em;
+  letter-spacing: 0.02em;
   background: var(--surface);
 }
 
