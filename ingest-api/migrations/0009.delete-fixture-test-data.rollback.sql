@@ -1,0 +1,4 @@
+-- Not reversible: the deleted rows' original data (timestamps, rssi, extra
+-- payloads) is gone. Re-running the collector's replay fixtures or the
+-- manual test POSTs would recreate similarly-identified rows but not the
+-- exact original ones.
