@@ -1,3 +1,4 @@
+import asyncio
 import hashlib
 import hmac
 import json
@@ -12,6 +13,7 @@ from datetime import UTC, datetime
 from typing import Literal
 
 import psycopg
+import sse
 import ui_auth
 import ui_routes
 from api_key_hash import hash_key
@@ -90,6 +92,7 @@ def get_conn():
 @app.on_event("startup")
 def on_startup():
     pool.open()
+    sse.broadcaster.bind_loop(asyncio.get_running_loop())
 
 
 @app.on_event("shutdown")
@@ -291,6 +294,7 @@ def ingest_events(batch: EventBatch, auth: AuthContext = Depends(require_write_k
                 # a timeout but the original request actually succeeded).
                 return existing["response"]
 
+        upserted_rows: list[dict] = []
         try:
             for idx, e in enumerate(batch.events):  # noqa: B007 -- idx used in except below
                 ts = e.ts or now
@@ -310,9 +314,12 @@ def ingest_events(batch: EventBatch, auth: AuthContext = Depends(require_write_k
                         first_seen = LEAST(sightings.first_seen, EXCLUDED.first_seen),
                         count = sightings.count + 1,
                         vendor = COALESCE(EXCLUDED.vendor, sightings.vendor)
+                    RETURNING identifier, source_type, first_seen, last_seen, count, vendor,
+                        site_id, (xmax = 0) AS is_new
                     """,
                     (e.identifier, e.source_type, ts, ts, vendor, site_id),
                 )
+                upserted_rows.append(cur.fetchone())
         except psycopg.Error as exc:
             # The connection pool's `with conn:` context already rolls back the
             # whole transaction on an unhandled exception -- no event from this
@@ -334,6 +341,31 @@ def ingest_events(batch: EventBatch, auth: AuthContext = Depends(require_write_k
         if random.random() < IDEMPOTENCY_SWEEP_PROBABILITY:
             cutoff = now - IDEMPOTENCY_KEY_TTL_SECONDS
             cur.execute("DELETE FROM idempotency_keys WHERE created_at < %s", (cutoff,))
+
+        # Live-UI push. Best-effort: a broadcast failure must never break the
+        # HTTP response above, which is why this comes last and is fully
+        # wrapped -- everything the response contract depends on has already
+        # been computed.
+        try:
+            for row in upserted_rows:
+                sse.broadcaster.publish("sighting", {**row, "site": auth.site_slug})
+
+            stats_payload = ui_routes.aggregate_stats(_compute_stats_by_site(cur, now - 86400))
+            stats_payload["site"] = auth.site_slug
+            sse.broadcaster.publish("stats", stats_payload)
+
+            minute_start = now - (now % 60)
+            cur.execute(
+                "SELECT (ts - (ts %% 60)) AS bucket, source_type, COUNT(*) AS count "
+                "FROM raw_events WHERE site_id = %s AND ts >= %s "
+                "GROUP BY bucket, source_type ORDER BY bucket",
+                (site_id, minute_start),
+            )
+            sse.broadcaster.publish(
+                "activity_bucket", {"site": auth.site_slug, "buckets": cur.fetchall()}
+            )
+        except Exception:
+            logger.exception("SSE broadcast failed")
     return response
 
 

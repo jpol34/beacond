@@ -1,3 +1,4 @@
+import sse
 from conftest import requires_db
 
 WRITE_HEADERS = {"x-api-key": "collector-test-key"}
@@ -86,3 +87,61 @@ def test_get_events(client):
 
     filtered = client.get("/events?source_type=wifi", headers=READ_HEADERS).json()
     assert filtered == []
+
+
+@requires_db
+def test_post_events_publishes_sse_events(client, monkeypatch):
+    # Proves the wiring -- that ingest_events() calls the broadcaster with
+    # the expected event types and payload shapes -- without needing a bound
+    # event loop or a live stream (see test_sse.py for Broadcaster's own
+    # unit tests, and its docstring for why this repo doesn't build true
+    # end-to-end async test infra for this).
+    published = []
+    monkeypatch.setattr(
+        sse.broadcaster,
+        "publish",
+        lambda event_type, data: published.append((event_type, data)),
+    )
+
+    resp = client.post(
+        "/events",
+        json={"events": [{"source_type": "wifi", "identifier": "dd:dd:dd:dd:dd:dd"}]},
+        headers=WRITE_HEADERS,
+    )
+    assert resp.status_code == 200
+    assert resp.json() == {"ingested": 1}
+
+    event_types = [event_type for event_type, _ in published]
+    assert event_types == ["sighting", "stats", "activity_bucket"]
+
+    _, sighting_data = published[0]
+    assert sighting_data["identifier"] == "dd:dd:dd:dd:dd:dd"
+    assert sighting_data["source_type"] == "wifi"
+    assert sighting_data["is_new"] is True
+    assert sighting_data["site"] == "default"
+
+    _, stats_data = published[1]
+    assert stats_data["total_devices"] == 1
+    assert stats_data["site"] == "default"
+
+    _, activity_data = published[2]
+    assert activity_data["site"] == "default"
+    assert "buckets" in activity_data
+
+
+@requires_db
+def test_post_events_response_unaffected_by_broadcast_failure(client, monkeypatch):
+    # A broadcast failure is swallowed -- it must never break the response
+    # contract this route is protected against changing.
+    def _raise(event_type, data):
+        raise RuntimeError("boom")
+
+    monkeypatch.setattr(sse.broadcaster, "publish", _raise)
+
+    resp = client.post(
+        "/events",
+        json={"events": [{"source_type": "wifi", "identifier": "ee:ee:ee:ee:ee:ee"}]},
+        headers=WRITE_HEADERS,
+    )
+    assert resp.status_code == 200
+    assert resp.json() == {"ingested": 1}
