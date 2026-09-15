@@ -125,14 +125,14 @@ def test_flush_does_not_hold_lock_during_post(monkeypatch):
 
     monkeypatch.setattr(requests, "post", fake_post)
 
-    uploader = Uploader("http://api.example", "key", batch_size=1)
+    # A high batch_size means the second add() below stays well under the
+    # auto-flush threshold and returns immediately -- isolating "does add()
+    # block on the lock" from "does add() also do its own slow network call".
+    uploader = Uploader("http://api.example", "key", batch_size=100)
+    uploader.add({"source_type": "wifi", "identifier": "aa:aa:aa:aa:aa:aa", "ts": 1})
 
-    # This add() triggers an auto-flush (batch_size=1) whose fake POST blocks
-    # until we release it below.
-    flushing_thread = threading.Thread(
-        target=uploader.add,
-        args=({"source_type": "wifi", "identifier": "aa:aa:aa:aa:aa:aa", "ts": 1},),
-    )
+    # Manually flush in a thread; its fake POST blocks until released below.
+    flushing_thread = threading.Thread(target=uploader.flush)
     flushing_thread.start()
     assert post_started.wait(timeout=5), "flush never started its POST"
 
