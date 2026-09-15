@@ -70,3 +70,13 @@ def test_api_key_does_not_grant_access_to_ui_session_route(client):
         "/__test_ui_protected", headers={"x-api-key": "admin-test-key"}
     )
     assert response.status_code == 401
+
+
+def test_ui_session_endpoint_reports_authenticated_state(client):
+    response = client.get("/ui/session")
+    assert response.status_code == 401
+
+    client.post("/ui/login", json={"password": "ui-test-password"})
+    response = client.get("/ui/session")
+    assert response.status_code == 200
+    assert response.json() == {"authenticated": True}

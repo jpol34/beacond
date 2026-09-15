@@ -1,4 +1,4 @@
-import { useState } from 'react'
+import { useEffect, useState } from 'react'
 import type { FormEvent } from 'react'
 import History from './History'
 import Dashboard from './Dashboard'
@@ -7,10 +7,25 @@ import './App.css'
 type Tab = 'dashboard' | 'history'
 
 function App() {
-  const [loggedIn, setLoggedIn] = useState(false)
+  // Starts unknown (not just "logged out") so a page load with a still-valid
+  // 30-day session cookie doesn't flash the login screen while /ui/session
+  // is in flight.
+  const [loggedIn, setLoggedIn] = useState<boolean | null>(null)
   const [password, setPassword] = useState('')
   const [error, setError] = useState<string | null>(null)
   const [tab, setTab] = useState<Tab>('dashboard')
+
+  useEffect(() => {
+    let cancelled = false
+    async function checkSession() {
+      const response = await fetch('/ui/session', { credentials: 'same-origin' })
+      if (!cancelled) setLoggedIn(response.ok)
+    }
+    checkSession()
+    return () => {
+      cancelled = true
+    }
+  }, [])
 
   async function handleLogin(event: FormEvent) {
     event.preventDefault()
@@ -32,6 +47,10 @@ function App() {
   async function handleLogout() {
     await fetch('/ui/logout', { method: 'POST', credentials: 'same-origin' })
     setLoggedIn(false)
+  }
+
+  if (loggedIn === null) {
+    return <main className="login-screen" aria-busy="true" />
   }
 
   if (!loggedIn) {

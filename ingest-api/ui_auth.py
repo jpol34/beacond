@@ -8,7 +8,7 @@ session cookie, with no notion of sites, keys, or per-key permissions.
 import hmac
 import os
 
-from fastapi import APIRouter, HTTPException, Request
+from fastapi import APIRouter, Depends, HTTPException, Request
 from pydantic import BaseModel
 
 router = APIRouter(prefix="/ui", tags=["ui-auth"])
@@ -40,3 +40,8 @@ def logout(request: Request):
 def require_ui_session(request: Request) -> None:
     if request.session.get("authenticated") is not True:
         raise HTTPException(status_code=401, detail="not logged in")
+
+
+@router.get("/session")
+def session_status(_: None = Depends(require_ui_session)):
+    return {"authenticated": True}
