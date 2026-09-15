@@ -5,3 +5,45 @@ main {
   font-family: system-ui, sans-serif;
   text-align: center;
 }
+
+.dashboard {
+  margin-top: 2rem;
+  text-align: left;
+}
+
+.stat-tiles {
+  display: grid;
+  grid-template-columns: repeat(2, 1fr);
+  gap: 1rem;
+}
+
+.stat-tile {
+  display: flex;
+  flex-direction: column;
+  gap: 0.25rem;
+  padding: 1rem;
+  border: 1px solid var(--border, #e5e4e7);
+  border-radius: 8px;
+}
+
+.stat-value {
+  font-size: 2rem;
+  font-weight: 600;
+}
+
+.stat-label {
+  font-size: 0.875rem;
+  opacity: 0.75;
+}
+
+.device-type-list {
+  list-style: none;
+  margin: 0;
+  padding: 0;
+}
+
+.device-type-list li {
+  display: flex;
+  justify-content: space-between;
+  padding: 0.15rem 0;
+}
