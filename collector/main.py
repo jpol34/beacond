@@ -11,6 +11,7 @@ import argparse
 import logging
 import os
 import signal
+import sys
 import threading
 
 from dotenv import load_dotenv
@@ -27,6 +28,7 @@ KISMET_POLL_INTERVAL_SECONDS = int(os.environ.get("KISMET_POLL_INTERVAL_SECONDS"
 FLUSH_INTERVAL_SECONDS = int(os.environ.get("FLUSH_INTERVAL_SECONDS", "2"))
 TPMS_FREQUENCY = os.environ.get("TPMS_FREQUENCY", "315M")
 UPLOAD_BATCH_SIZE = int(os.environ.get("UPLOAD_BATCH_SIZE", "50"))
+WATCHDOG_POLL_INTERVAL_SECONDS = 5
 
 
 def run(kismet_source, rtl433_source, uploader: Uploader) -> None:
@@ -53,18 +55,37 @@ def _kismet_loop(
     kismet_source, uploader: Uploader, stop_event: threading.Event, interval_seconds: float
 ) -> None:
     while not stop_event.is_set():
-        for device in kismet_source.poll():
-            event = normalize_kismet_device(device)
-            if event:
-                uploader.add(event)
+        try:
+            devices = kismet_source.poll()
+        except Exception:
+            logger.exception("Error polling Kismet, will retry next interval")
+            devices = []
+        for device in devices:
+            try:
+                event = normalize_kismet_device(device)
+                if event:
+                    uploader.add(event)
+            except Exception:
+                identifier = device
+                if isinstance(device, dict):
+                    identifier = device.get("kismet.device.base.macaddr", device)
+                logger.exception(
+                    "Error processing Kismet device %r, skipping it", identifier
+                )
         stop_event.wait(interval_seconds)
 
 
 def _rtl433_loop(rtl433_source, uploader: Uploader) -> None:
     for reading in rtl433_source.readings():
-        event = normalize_rtl433_reading(reading)
-        if event:
-            uploader.add(event)
+        try:
+            event = normalize_rtl433_reading(reading)
+            if event:
+                uploader.add(event)
+        except Exception:
+            logger.exception(
+                "Error processing rtl_433 reading %r, skipping it",
+                reading.get("id", reading) if isinstance(reading, dict) else reading,
+            )
 
 
 def _flush_loop(uploader: Uploader, stop_event: threading.Event, interval_seconds: float) -> None:
@@ -109,6 +130,37 @@ def start_live_threads(
     return threads
 
 
+def check_threads_alive(
+    threads: list[threading.Thread], stop_event: threading.Event
+) -> list[threading.Thread]:
+    """Return the subset of `threads` that have died without a graceful shutdown
+    having been requested. An empty result means either everything is alive, or
+    `stop_event` is set (shutdown in progress) and thread death is expected.
+    """
+    if stop_event.is_set():
+        return []
+    return [thread for thread in threads if not thread.is_alive()]
+
+
+def run_watchdog(
+    threads: list[threading.Thread],
+    stop_event: threading.Event,
+    poll_interval_seconds: float = WATCHDOG_POLL_INTERVAL_SECONDS,
+) -> None:
+    """Block until `stop_event` is set (graceful shutdown) or a thread dies
+    unexpectedly, in which case log an error and exit the process so systemd's
+    Restart=on-failure can recover it.
+    """
+    while not stop_event.wait(poll_interval_seconds):
+        dead = check_threads_alive(threads, stop_event)
+        if dead:
+            names = ", ".join(thread.name for thread in dead)
+            logger.error(
+                "%s thread(s) died unexpectedly, exiting for systemd to restart", names
+            )
+            sys.exit(1)
+
+
 def main() -> None:
     parser = argparse.ArgumentParser()
     parser.add_argument("--live", action="store_true", help="poll real Kismet/rtl_433")
@@ -140,7 +192,7 @@ def main() -> None:
                 kismet, rtl433, uploader, stop_event,
                 KISMET_POLL_INTERVAL_SECONDS, FLUSH_INTERVAL_SECONDS,
             )
-            stop_event.wait()
+            run_watchdog(threads, stop_event)
             # Exiting this `with` block terminates the rtl_433 subprocess, which closes
             # its stdout and unblocks the rtl433-read thread's blocking readline loop.
         for thread in threads:
