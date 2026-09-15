@@ -1,0 +1,25 @@
+/*
+ * Design tokens: beacond's single source of truth for color and type.
+ * Dark-first, single theme (instrumentation/lab-gear aesthetic) — no light
+ * mode. Components should reference these custom properties rather than
+ * hardcoding hex values or font stacks.
+ */
+:root {
+  /* Color */
+  --bg: #0c0d0a;
+  --surface: #17180f;
+  --signal: #ffb000;
+  --signal-dim: #8a6a2e;
+  --wifi: #ffb000;
+  --ble: #5fd0c0;
+  --tpms: #e0574a;
+  --text: #e8e4d8;
+  --text-dim: #8f8b7d;
+
+  /* Hairline dividers/borders derived from the surface, not a separate hue */
+  --border: #2a2b1e;
+
+  /* Type */
+  --font-sans: 'Public Sans', system-ui, sans-serif;
+  --font-mono: 'JetBrains Mono', ui-monospace, monospace;
+}
