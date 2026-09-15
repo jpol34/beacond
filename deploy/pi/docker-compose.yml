@@ -1,0 +1,31 @@
+services:
+  postgres:
+    image: postgres:18
+    restart: unless-stopped
+    environment:
+      POSTGRES_USER: ${POSTGRES_USER}
+      POSTGRES_PASSWORD: ${POSTGRES_PASSWORD}
+      POSTGRES_DB: beacond
+    volumes:
+      - /srv/beacond/pgdata:/var/lib/postgresql/data
+    healthcheck:
+      test: ["CMD-SHELL", "pg_isready -U ${POSTGRES_USER}"]
+      interval: 5s
+      timeout: 5s
+      retries: 10
+
+  ingest-api:
+    build: ../../ingest-api
+    restart: unless-stopped
+    ports:
+      - "8000:8000"
+    environment:
+      DATABASE_URL: postgresql://${POSTGRES_USER}:${POSTGRES_PASSWORD}@postgres:5432/beacond
+      INGEST_API_KEY: ${INGEST_API_KEY}
+      INGEST_COLLECTOR_KEY: ${INGEST_COLLECTOR_KEY}
+      UI_PASSWORD: ${UI_PASSWORD}
+      UI_SESSION_SECRET: ${UI_SESSION_SECRET}
+      UI_COOKIE_SECURE: "true"
+    depends_on:
+      postgres:
+        condition: service_healthy
