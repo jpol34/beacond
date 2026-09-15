@@ -49,12 +49,12 @@
   color: var(--text);
 }
 
-/* The waterfall: one column per one-minute bucket, one row per source type.
- * Color intensity (opacity), not height, encodes activity — the signature
- * visual on this page. */
+/* The waterfall: one column per one-minute bucket, one row per source type
+ * (row count set inline since it varies with however many source types are
+ * present in the data). Color intensity (opacity), not height, encodes
+ * activity — the signature visual on this page. */
 .activity-waterfall {
   display: grid;
-  grid-template-rows: repeat(3, 1fr);
   gap: 1px;
   height: 84px;
   background: var(--bg);
