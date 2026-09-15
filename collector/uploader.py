@@ -2,6 +2,7 @@
 from __future__ import annotations
 
 import logging
+import threading
 import time
 import uuid
 
@@ -25,18 +26,22 @@ class Uploader:
         self.max_retries = max_retries
         self.backoff_seconds = backoff_seconds
         self._buffer: list[dict] = []
+        self._lock = threading.Lock()
 
     def add(self, event: dict) -> None:
         if event.get("ts") is None:
             event["ts"] = int(time.time())
-        self._buffer.append(event)
-        if len(self._buffer) >= self.batch_size:
+        with self._lock:
+            self._buffer.append(event)
+            should_flush = len(self._buffer) >= self.batch_size
+        if should_flush:
             self.flush()
 
     def flush(self) -> None:
-        if not self._buffer:
-            return
-        batch, self._buffer = self._buffer, []
+        with self._lock:
+            if not self._buffer:
+                return
+            batch, self._buffer = self._buffer, []
         # One key per batch, reused across every retry attempt of that same
         # batch so a retried send doesn't get double-ingested server-side.
         idempotency_key = str(uuid.uuid4())
