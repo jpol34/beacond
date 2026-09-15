@@ -48,3 +48,31 @@ def test_normalize_tpms_reading():
 
 def test_normalize_rtl433_reading_missing_id_is_skipped():
     assert normalize_rtl433_reading({"model": "Toyota"}) is None
+
+
+def test_normalize_rtl433_reading_rejects_implausible_pressure():
+    # A real decode collision observed in production: an unrelated protocol
+    # match reporting ~202 psi, far beyond any real tire.
+    reading = {"id": "8c7e7040", "model": "Truck", "pressure_kPa": 1395.0, "temperature_C": 34.0}
+    assert normalize_rtl433_reading(reading) is None
+
+
+def test_normalize_rtl433_reading_rejects_implausible_temperature():
+    reading = {"id": "abc123", "model": "Toyota", "temperature_C": 999.0}
+    assert normalize_rtl433_reading(reading) is None
+
+
+def test_normalize_rtl433_reading_accepts_near_zero_pressure():
+    # A genuine flat-tire/slow-leak warning can legitimately read near 0 kPa
+    # -- must not be treated as implausible.
+    reading = {"id": "abc123", "model": "Toyota", "pressure_kPa": 0.0}
+    event = normalize_rtl433_reading(reading)
+    assert event is not None
+    assert event["extra"]["pressure_kPa"] == 0.0
+
+
+def test_normalize_rtl433_reading_accepts_missing_pressure_and_temperature():
+    reading = {"id": "abc123", "model": "Toyota", "battery_ok": 1}
+    event = normalize_rtl433_reading(reading)
+    assert event is not None
+    assert "pressure_kPa" not in event["extra"]
