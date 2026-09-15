@@ -1,17 +1,15 @@
 import { useState } from 'react'
 import type { FormEvent } from 'react'
 import History from './History'
+import Dashboard from './Dashboard'
 
-// Placeholder tab set for the logged-in shell. A separate ticket may add a
-// live Dashboard tab here around the same time -- this switcher is
-// deliberately minimal so that addition is a small diff.
-type Tab = 'history'
+type Tab = 'dashboard' | 'history'
 
 function App() {
   const [loggedIn, setLoggedIn] = useState(false)
   const [password, setPassword] = useState('')
   const [error, setError] = useState<string | null>(null)
-  const [tab, setTab] = useState<Tab>('history')
+  const [tab, setTab] = useState<Tab>('dashboard')
 
   async function handleLogin(event: FormEvent) {
     event.preventDefault()
@@ -59,6 +57,13 @@ function App() {
     <main>
       <h1>beacond</h1>
       <nav>
+        <button
+          type="button"
+          aria-pressed={tab === 'dashboard'}
+          onClick={() => setTab('dashboard')}
+        >
+          Dashboard
+        </button>
         <button type="button" aria-pressed={tab === 'history'} onClick={() => setTab('history')}>
           History
         </button>
@@ -66,6 +71,7 @@ function App() {
           Log out
         </button>
       </nav>
+      {tab === 'dashboard' && <Dashboard onSessionExpired={() => setLoggedIn(false)} />}
       {tab === 'history' && <History />}
     </main>
   )

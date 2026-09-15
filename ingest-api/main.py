@@ -13,6 +13,7 @@ from typing import Literal
 
 import psycopg
 import ui_auth
+import ui_routes
 from api_key_hash import hash_key
 from fastapi import Depends, FastAPI, Header, HTTPException
 from fastapi.responses import FileResponse
@@ -77,6 +78,7 @@ app.add_middleware(
     https_only=os.environ.get("UI_COOKIE_SECURE", "true") == "true",
 )
 app.include_router(ui_auth.router)
+app.include_router(ui_routes.router)
 
 
 @contextmanager
