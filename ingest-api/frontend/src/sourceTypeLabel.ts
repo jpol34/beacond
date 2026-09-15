@@ -5,8 +5,9 @@
 // naive title-casing of "wifi" would produce).
 const KNOWN_LABELS: Record<string, string> = {
   wifi: 'WiFi',
-  ble: 'BLE',
+  ble: 'Bluetooth',
   tpms: 'TPMS',
+  rf: 'Radio Frequency',
 }
 
 /** Generic fallback for a source_type with no curated label: short,
