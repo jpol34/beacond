@@ -27,6 +27,11 @@ class Rtl433Source:
     def __exit__(self, *exc):
         if self._proc:
             self._proc.terminate()
+            try:
+                self._proc.wait(timeout=5)
+            except subprocess.TimeoutExpired:
+                self._proc.kill()
+                self._proc.wait()
 
     def readings(self) -> Iterator[dict]:
         assert self._proc and self._proc.stdout
