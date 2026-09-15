@@ -1,0 +1,206 @@
+.dashboard {
+  display: flex;
+  flex-direction: column;
+  gap: 1.25rem;
+}
+
+.dashboard-title {
+  font-size: 0.85rem;
+  font-weight: 600;
+  color: var(--text-dim);
+  text-transform: uppercase;
+  letter-spacing: 0.06em;
+}
+
+/* Hero: the page's visual anchor. */
+.dashboard-hero {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 1rem;
+  flex-wrap: wrap;
+  background: var(--surface);
+  border: 1px solid var(--border);
+  padding: 1.5rem 1.75rem;
+}
+
+.dashboard-hero-figure {
+  display: flex;
+  align-items: baseline;
+  gap: 0.6rem;
+}
+
+.dashboard-hero-value {
+  font-family: var(--font-mono);
+  font-size: clamp(2.5rem, 6vw, 4rem);
+  font-weight: 600;
+  color: var(--signal);
+  line-height: 1;
+}
+
+.dashboard-hero-label {
+  font-size: 0.95rem;
+  color: var(--text-dim);
+}
+
+/* Live-pulse indicator: the one deliberate live-motion cue paired with the
+ * new-row table highlight below. Color/label communicate connection state
+ * on their own so the meaning survives with animation removed. */
+.dashboard-pulse {
+  display: flex;
+  align-items: center;
+  gap: 0.5rem;
+  font-size: 0.85rem;
+  font-weight: 500;
+  color: var(--text-dim);
+}
+
+.dashboard-pulse-dot {
+  width: 0.6rem;
+  height: 0.6rem;
+  border-radius: 50%;
+  background: var(--text-dim);
+}
+
+.dashboard-pulse.is-connected {
+  color: var(--signal);
+}
+
+.dashboard-pulse.is-connected .dashboard-pulse-dot {
+  background: var(--signal);
+  animation: dashboard-pulse-ring 1.8s ease-out infinite;
+}
+
+@keyframes dashboard-pulse-ring {
+  0% {
+    box-shadow: 0 0 0 0 color-mix(in srgb, var(--signal) 55%, transparent);
+  }
+  100% {
+    box-shadow: 0 0 0 0.5rem color-mix(in srgb, var(--signal) 0%, transparent);
+  }
+}
+
+/* Secondary stat tiles: quieter than the hero — smaller type, no amber fill. */
+.stat-tiles {
+  display: grid;
+  grid-template-columns: repeat(4, 1fr);
+  gap: 1px;
+  background: var(--border);
+}
+
+.stat-tile {
+  display: flex;
+  flex-direction: column;
+  gap: 0.35rem;
+  background: var(--surface);
+  padding: 0.9rem 1rem;
+}
+
+.stat-value {
+  font-family: var(--font-mono);
+  font-size: 1.25rem;
+  font-weight: 600;
+  color: var(--text);
+}
+
+.stat-label {
+  font-size: 0.75rem;
+  color: var(--text-dim);
+  text-transform: uppercase;
+  letter-spacing: 0.04em;
+}
+
+.device-type-list {
+  list-style: none;
+  margin: 0;
+  padding: 0;
+  display: flex;
+  flex-direction: column;
+  gap: 0.15rem;
+}
+
+.device-type-list li {
+  display: flex;
+  justify-content: space-between;
+  font-family: var(--font-mono);
+  font-size: 0.85rem;
+  color: var(--text);
+}
+
+/* Live sightings table */
+.live-sightings h3 {
+  font-size: 0.85rem;
+  font-weight: 600;
+  color: var(--text-dim);
+  text-transform: uppercase;
+  letter-spacing: 0.04em;
+  margin-bottom: 0.6rem;
+}
+
+.live-sightings-scroll {
+  overflow-x: auto;
+  border: 1px solid var(--border);
+}
+
+.live-sightings table {
+  width: 100%;
+  border-collapse: collapse;
+  font-size: 0.85rem;
+}
+
+.live-sightings th,
+.live-sightings td {
+  text-align: left;
+  padding: 0.5rem 0.75rem;
+  white-space: nowrap;
+  border-bottom: 1px solid var(--border);
+}
+
+.live-sightings th {
+  color: var(--text-dim);
+  font-weight: 500;
+  font-size: 0.75rem;
+  text-transform: uppercase;
+  letter-spacing: 0.04em;
+  background: var(--surface);
+}
+
+.live-sightings td {
+  color: var(--text);
+  font-family: var(--font-mono);
+}
+
+.live-sightings tbody tr:last-child td {
+  border-bottom: none;
+}
+
+/* New-row highlight: the table's live-motion cue, fading out once. */
+.live-sightings tr.row-highlight td {
+  animation: dashboard-row-highlight 1.5s ease-out;
+}
+
+@keyframes dashboard-row-highlight {
+  from {
+    background-color: color-mix(in srgb, var(--signal) 25%, transparent);
+  }
+  to {
+    background-color: transparent;
+  }
+}
+
+@media (max-width: 40rem) {
+  .stat-tiles {
+    grid-template-columns: repeat(2, 1fr);
+  }
+}
+
+@media (max-width: 30rem) {
+  .dashboard-hero {
+    flex-direction: column;
+    align-items: flex-start;
+  }
+
+  .stat-tiles {
+    grid-template-columns: 1fr;
+  }
+}
