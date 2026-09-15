@@ -1,120 +1,153 @@
-main {
-  max-width: 40rem;
-  margin: 4rem auto;
-  padding: 0 1rem;
-  font-family: system-ui, sans-serif;
-  text-align: center;
-}
-
-.dashboard {
-  margin-top: 2rem;
-  text-align: left;
-}
-
-.stat-tiles {
-  display: grid;
-  grid-template-columns: repeat(2, 1fr);
-  gap: 1rem;
-}
-
-.stat-tile {
+.app-shell {
+  min-height: 100svh;
   display: flex;
   flex-direction: column;
-  gap: 0.25rem;
-  padding: 1rem;
-  border: 1px solid var(--border, #e5e4e7);
-  border-radius: 8px;
 }
 
-.stat-value {
-  font-size: 2rem;
-  font-weight: 600;
-}
-
-.stat-label {
-  font-size: 0.875rem;
-  opacity: 0.75;
-}
-
-.device-type-list {
-  list-style: none;
-  margin: 0;
-  padding: 0;
-}
-
-.device-type-list li {
-  display: flex;
-  justify-content: space-between;
-  padding: 0.15rem 0;
-}
-
-.activity-chart {
-  margin-top: 2rem;
-}
-
-.activity-chart-header {
-  display: flex;
-  align-items: baseline;
-  justify-content: space-between;
-  flex-wrap: wrap;
-  gap: 0.5rem;
-}
-
-.activity-chart-header h3 {
-  margin: 0;
-}
-
-.activity-chart-legend {
-  display: flex;
-  gap: 0.75rem;
-  list-style: none;
-  margin: 0;
-  padding: 0;
-  font-size: 0.8rem;
-}
-
-.activity-chart-legend li {
+.app-header {
   display: flex;
   align-items: center;
-  gap: 0.3rem;
+  gap: 1.5rem;
+  padding: 0.85rem 1.25rem;
+  border-bottom: 1px solid var(--border);
+  background: var(--surface);
+  flex-wrap: wrap;
 }
 
-.legend-swatch {
-  width: 0.7rem;
-  height: 0.7rem;
-  border-radius: 2px;
-  display: inline-block;
+.app-wordmark {
+  font-size: 1.15rem;
+  font-weight: 700;
+  letter-spacing: 0.01em;
+  color: var(--text);
+  margin: 0;
 }
 
-.activity-chart-svg {
-  width: 100%;
-  height: 120px;
-  margin-top: 0.5rem;
-  background: var(--chart-bg, #f7f7f9);
-  border-radius: 6px;
-}
-
-.activity-chart-axis {
+.app-tabs {
   display: flex;
-  justify-content: space-between;
-  font-size: 0.75rem;
-  opacity: 0.65;
-  margin-top: 0.25rem;
+  gap: 0.25rem;
+  margin-right: auto;
 }
 
-.live-sightings {
-  margin-top: 2rem;
+.app-tab {
+  background: transparent;
+  border: 1px solid transparent;
+  border-bottom: 2px solid transparent;
+  color: var(--text-dim);
+  font-family: var(--font-sans);
+  font-size: 0.9rem;
+  font-weight: 500;
+  padding: 0.4rem 0.65rem;
+  cursor: pointer;
 }
 
-.live-sightings table {
-  width: 100%;
-  border-collapse: collapse;
-  font-size: 0.875rem;
+.app-tab:hover {
+  color: var(--text);
 }
 
-.live-sightings th,
-.live-sightings td {
+.app-tab[aria-pressed='true'] {
+  color: var(--signal);
+  border-bottom-color: var(--signal);
+}
+
+.app-logout {
+  background: transparent;
+  border: 1px solid var(--border);
+  color: var(--text-dim);
+  font-family: var(--font-sans);
+  font-size: 0.85rem;
+  padding: 0.35rem 0.75rem;
+  cursor: pointer;
+}
+
+.app-logout:hover {
+  color: var(--text);
+  border-color: var(--signal-dim);
+}
+
+.app-content {
+  flex: 1;
+  padding: 1.25rem;
   text-align: left;
-  padding: 0.35rem 0.5rem;
-  border-bottom: 1px solid var(--border, #e5e4e7);
+}
+
+@media (max-width: 30rem) {
+  .app-header {
+    padding: 0.75rem 1rem;
+    gap: 0.75rem;
+  }
+
+  .app-content {
+    padding: 1rem 0.85rem;
+  }
+}
+
+/* Login screen */
+
+.login-screen {
+  min-height: 100svh;
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  padding: 1.5rem;
+}
+
+.login-panel {
+  width: 100%;
+  max-width: 22rem;
+  background: var(--surface);
+  border: 1px solid var(--border);
+  padding: 1.75rem;
+}
+
+.login-wordmark {
+  font-size: 1.35rem;
+  font-weight: 700;
+  color: var(--text);
+  margin: 0 0 1.25rem;
+}
+
+.login-form {
+  display: flex;
+  flex-direction: column;
+  gap: 0.4rem;
+}
+
+.login-form label {
+  font-size: 0.85rem;
+  color: var(--text-dim);
+}
+
+.login-form input {
+  background: var(--bg);
+  border: 1px solid var(--border);
+  color: var(--text);
+  font-family: var(--font-mono);
+  font-size: 0.95rem;
+  padding: 0.5rem 0.6rem;
+}
+
+.login-form input:focus-visible {
+  border-color: var(--signal);
+}
+
+.login-submit {
+  margin-top: 0.75rem;
+  background: var(--signal-dim);
+  color: var(--bg);
+  border: none;
+  font-family: var(--font-sans);
+  font-weight: 600;
+  font-size: 0.9rem;
+  padding: 0.55rem 0.75rem;
+  cursor: pointer;
+}
+
+.login-submit:hover {
+  background: var(--signal);
+}
+
+.login-error {
+  margin: 0.9rem 0 0;
+  color: var(--tpms);
+  font-size: 0.85rem;
 }
