@@ -43,7 +43,44 @@ def test_normalize_tpms_reading():
     assert event["identifier"] == "3893394341"
     assert event["rssi"] == -12
     assert event["extra"]["pressure_kPa"] == 230.0
-    assert "content" not in event["extra"]
+    # extra now holds the full raw reading (minus id/rssi, which are sent as
+    # top-level fields), not a hand-picked subset.
+    assert event["extra"] == {
+        "time": "2026-09-11 07:00:00",
+        "model": "Toyota",
+        "type": "TPMS",
+        "pressure_kPa": 230.0,
+        "temperature_C": 25.0,
+        "battery_ok": 1,
+        "mic": "CRC",
+    }
+    assert "id" not in event["extra"]
+    assert "rssi" not in event["extra"]
+
+
+def test_normalize_rtl433_reading_with_type_maps_to_lowercased_source_type():
+    reading = {"id": "abc123", "model": "Toyota", "type": "TPMS", "pressure_kPa": 200.0}
+    event = normalize_rtl433_reading(reading)
+    assert event["source_type"] == "tpms"
+
+
+def test_normalize_rtl433_reading_without_type_falls_back_to_rf():
+    reading = {
+        "id": "weather1",
+        "model": "Acurite-Tower",
+        "temperature_C": 22.0,
+        "humidity": 45,
+        "time": "2026-09-15 08:00:00",
+    }
+    event = normalize_rtl433_reading(reading)
+    assert event["source_type"] == "rf"
+    assert event["extra"] == {
+        "model": "Acurite-Tower",
+        "temperature_C": 22.0,
+        "humidity": 45,
+        "time": "2026-09-15 08:00:00",
+    }
+    assert "id" not in event["extra"]
 
 
 def test_normalize_rtl433_reading_missing_id_is_skipped():

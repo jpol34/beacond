@@ -98,17 +98,18 @@ def normalize_rtl433_reading(reading: dict) -> dict | None:
         )
         return None
 
-    extra = {
-        "model": _get(reading, "model"),
-        "pressure_kPa": pressure_kPa,
-        "temperature_C": temperature_C,
-        "battery_ok": _get(reading, "battery_ok"),
-    }
-    extra = {k: v for k, v in extra.items() if v is not None}
+    rtl433_type = _get(reading, "type")
+    source_type = rtl433_type.lower() if rtl433_type else "rf"
+
+    # Store the full raw reading in `extra`, minus fields already sent as
+    # top-level columns (`id` -> `identifier`, `rssi`), so protocol-specific
+    # fields (humidity, wind_speed, mic, time, etc.) aren't silently dropped
+    # for decoders this collector doesn't specifically know about.
+    extra = {k: v for k, v in reading.items() if k not in ("id", "rssi")}
 
     return {
         "ts": None,
-        "source_type": "tpms",
+        "source_type": source_type,
         "identifier": str(sensor_id),
         "rssi": int(rssi) if rssi is not None else None,
         "extra": extra,

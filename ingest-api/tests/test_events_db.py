@@ -22,10 +22,29 @@ def test_post_events_happy_path(client):
 
 
 @requires_db
-def test_post_events_rejects_invalid_source_type(client):
+def test_post_events_accepts_non_enum_source_type(client):
+    # source_type is open-ended (any reasonably-formatted lowercase category),
+    # not restricted to the original wifi/ble/tpms enum -- new rtl_433-derived
+    # categories like "rf" must be accepted without a code/schema change.
     resp = client.post(
         "/events",
-        json={"events": [{"source_type": "bogus", "identifier": "11:22:33:44:55:66"}]},
+        json={"events": [{"source_type": "rf", "identifier": "weather1"}]},
+        headers=WRITE_HEADERS,
+    )
+    assert resp.status_code == 200
+    assert resp.json() == {"ingested": 1}
+
+    sightings = client.get("/sightings", headers=READ_HEADERS).json()
+    assert len(sightings) == 1
+    assert sightings[0]["source_type"] == "rf"
+    assert sightings[0]["identifier"] == "weather1"
+
+
+@requires_db
+def test_post_events_rejects_invalid_source_type_format(client):
+    resp = client.post(
+        "/events",
+        json={"events": [{"source_type": "BOGUS", "identifier": "11:22:33:44:55:66"}]},
         headers=WRITE_HEADERS,
     )
     assert resp.status_code == 422
