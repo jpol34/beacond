@@ -1,6 +1,7 @@
-import { useEffect, useState } from 'react'
+import { useEffect, useRef, useState } from 'react'
 
 const POLL_INTERVAL_MS = 20_000
+const MAX_LIVE_SIGHTINGS = 20
 
 interface DeviceTypeCount {
   source_type: string
@@ -12,6 +13,17 @@ interface Stats {
   devices_by_type: DeviceTypeCount[]
   events_last_24h: number
   unique_devices_last_24h: number
+}
+
+interface LiveSighting {
+  identifier: string
+  source_type: string
+  first_seen: number
+  last_seen: number
+  count: number
+  vendor: string | null
+  is_new: boolean
+  site: string | null
 }
 
 interface DashboardProps {
@@ -28,6 +40,9 @@ function formatSourceType(sourceType: string): string {
 function Dashboard({ onSessionExpired }: DashboardProps) {
   const [stats, setStats] = useState<Stats | null>(null)
   const [error, setError] = useState<string | null>(null)
+  const [liveSightings, setLiveSightings] = useState<LiveSighting[]>([])
+  const onSessionExpiredRef = useRef(onSessionExpired)
+  onSessionExpiredRef.current = onSessionExpired
 
   useEffect(() => {
     let cancelled = false
@@ -37,7 +52,7 @@ function Dashboard({ onSessionExpired }: DashboardProps) {
         const response = await fetch('/ui/stats', { credentials: 'same-origin' })
         if (cancelled) return
         if (response.status === 401) {
-          onSessionExpired()
+          onSessionExpiredRef.current()
           return
         }
         if (!response.ok) {
@@ -52,13 +67,43 @@ function Dashboard({ onSessionExpired }: DashboardProps) {
       }
     }
 
+    // Backstop alongside the SSE subscription below: keeps the tiles fresh
+    // if the stream connection has dropped and not yet reconnected, or if
+    // nothing has been ingested recently (the stream only pushes on ingest).
     fetchStats()
     const intervalId = setInterval(fetchStats, POLL_INTERVAL_MS)
     return () => {
       cancelled = true
       clearInterval(intervalId)
     }
-  }, [onSessionExpired])
+  }, [])
+
+  useEffect(() => {
+    const source = new EventSource('/ui/stream', { withCredentials: true })
+
+    source.addEventListener('stats', (event) => {
+      setStats(JSON.parse((event as MessageEvent).data))
+      setError(null)
+    })
+
+    source.addEventListener('sighting', (event) => {
+      const sighting: LiveSighting = JSON.parse((event as MessageEvent).data)
+      setLiveSightings((prev) => [sighting, ...prev].slice(0, MAX_LIVE_SIGHTINGS))
+    })
+
+    source.onerror = () => {
+      // The browser retries automatically on a dropped connection; a session
+      // that's no longer valid instead fails the request outright, which
+      // EventSource surfaces by leaving readyState at CLOSED (no retry).
+      if (source.readyState === EventSource.CLOSED) {
+        onSessionExpiredRef.current()
+      }
+    }
+
+    return () => {
+      source.close()
+    }
+  }, [])
 
   return (
     <section className="dashboard">
@@ -92,6 +137,35 @@ function Dashboard({ onSessionExpired }: DashboardProps) {
             <span className="stat-value">—</span>
           )}
         </div>
+      </div>
+      <div className="live-sightings">
+        <h3>Live Sightings</h3>
+        {liveSightings.length === 0 ? (
+          <p>Waiting for new sightings…</p>
+        ) : (
+          <table>
+            <thead>
+              <tr>
+                <th>Identifier</th>
+                <th>Type</th>
+                <th>Vendor</th>
+                <th>Count</th>
+                <th>Last Seen</th>
+              </tr>
+            </thead>
+            <tbody>
+              {liveSightings.map((sighting, index) => (
+                <tr key={`${sighting.identifier}-${sighting.last_seen}-${index}`}>
+                  <td>{sighting.identifier}</td>
+                  <td>{formatSourceType(sighting.source_type)}</td>
+                  <td>{sighting.vendor ?? '—'}</td>
+                  <td>{sighting.count}</td>
+                  <td>{new Date(sighting.last_seen * 1000).toLocaleTimeString()}</td>
+                </tr>
+              ))}
+            </tbody>
+          </table>
+        )}
       </div>
     </section>
   )

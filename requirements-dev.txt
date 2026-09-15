@@ -2,3 +2,6 @@ ruff==0.7.4
 sqlfluff==4.3.0
 pytest==8.3.3
 httpx==0.28.1
+# ingest-api/tests/test_sse.py only -- Broadcaster unit tests run as real
+# async def tests rather than plain asyncio.run() wrappers.
+pytest-asyncio==0.24.0
