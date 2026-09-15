@@ -10,6 +10,16 @@ import logging
 
 logger = logging.getLogger(__name__)
 
+# rtl_433 runs with every built-in decoder enabled (no -R protocol filter),
+# so a noisy or marginal TPMS capture can occasionally satisfy more than one
+# manufacturer-specific decoder's checksum at once, producing a spurious
+# reading with an implausible value alongside the real one. These bounds are
+# deliberately generous -- wide enough to admit real values (including a
+# genuine flat-tire warning near 0 kPa, or a heavy truck tire up to ~900 kPa)
+# while rejecting the physically-impossible ones a decode collision produces.
+PRESSURE_KPA_RANGE = (0, 1000)
+TEMPERATURE_C_RANGE = (-40, 125)
+
 
 def _get(d: dict, *keys: str, default=None):
     for k in keys:
@@ -62,10 +72,36 @@ def normalize_rtl433_reading(reading: dict) -> dict | None:
 
     rssi = _get(reading, "rssi")
 
+    pressure_kPa = _get(reading, "pressure_kPa")
+    if pressure_kPa is not None and not (
+        PRESSURE_KPA_RANGE[0] <= pressure_kPa <= PRESSURE_KPA_RANGE[1]
+    ):
+        logger.warning(
+            "Dropping TPMS reading for id=%s with implausible pressure_kPa=%s "
+            "(likely a decode collision from an unfiltered rtl_433 protocol match): %r",
+            sensor_id,
+            pressure_kPa,
+            reading,
+        )
+        return None
+
+    temperature_C = _get(reading, "temperature_C")
+    if temperature_C is not None and not (
+        TEMPERATURE_C_RANGE[0] <= temperature_C <= TEMPERATURE_C_RANGE[1]
+    ):
+        logger.warning(
+            "Dropping TPMS reading for id=%s with implausible temperature_C=%s "
+            "(likely a decode collision from an unfiltered rtl_433 protocol match): %r",
+            sensor_id,
+            temperature_C,
+            reading,
+        )
+        return None
+
     extra = {
         "model": _get(reading, "model"),
-        "pressure_kPa": _get(reading, "pressure_kPa"),
-        "temperature_C": _get(reading, "temperature_C"),
+        "pressure_kPa": pressure_kPa,
+        "temperature_C": temperature_C,
         "battery_ok": _get(reading, "battery_ok"),
     }
     extra = {k: v for k, v in extra.items() if v is not None}
