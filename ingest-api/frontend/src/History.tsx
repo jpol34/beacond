@@ -1,5 +1,6 @@
 import { useState } from 'react'
 import type { FormEvent } from 'react'
+import './History.css'
 
 type View = 'sightings' | 'events'
 
@@ -125,11 +126,12 @@ function History() {
   const hasNext = total !== null && offset + PAGE_SIZE < total
 
   return (
-    <section>
+    <section className="history">
       <h2>History</h2>
-      <div role="tablist" aria-label="History view">
+      <div className="history-tabs" role="tablist" aria-label="History view">
         <button
           type="button"
+          className="history-tab"
           aria-pressed={view === 'sightings'}
           onClick={() => handleViewChange('sightings')}
         >
@@ -137,6 +139,7 @@ function History() {
         </button>
         <button
           type="button"
+          className="history-tab"
           aria-pressed={view === 'events'}
           onClick={() => handleViewChange('events')}
         >
@@ -144,130 +147,160 @@ function History() {
         </button>
       </div>
 
-      <form onSubmit={handleSubmit}>
-        <label htmlFor="history-identifier">Identifier contains</label>
-        <input
-          id="history-identifier"
-          value={identifier}
-          onChange={(e) => setIdentifier(e.target.value)}
-        />
+      <form className="history-filters" onSubmit={handleSubmit}>
+        <div className="history-field">
+          <label htmlFor="history-identifier">Identifier contains</label>
+          <input
+            id="history-identifier"
+            value={identifier}
+            onChange={(e) => setIdentifier(e.target.value)}
+          />
+        </div>
 
         {view === 'sightings' && (
-          <>
+          <div className="history-field">
             <label htmlFor="history-vendor">Vendor contains</label>
             <input
               id="history-vendor"
               value={vendor}
               onChange={(e) => setVendor(e.target.value)}
             />
-          </>
+          </div>
         )}
 
-        <label htmlFor="history-source-type">Source type</label>
-        <select
-          id="history-source-type"
-          value={sourceType}
-          onChange={(e) => setSourceType(e.target.value)}
-        >
-          <option value="">Any</option>
-          <option value="wifi">wifi</option>
-          <option value="ble">ble</option>
-          <option value="tpms">tpms</option>
-        </select>
+        <div className="history-field">
+          <label htmlFor="history-source-type">Source type</label>
+          <select
+            id="history-source-type"
+            value={sourceType}
+            onChange={(e) => setSourceType(e.target.value)}
+          >
+            <option value="">Any</option>
+            <option value="wifi">wifi</option>
+            <option value="ble">ble</option>
+            <option value="tpms">tpms</option>
+          </select>
+        </div>
 
-        <label htmlFor="history-from">From</label>
-        <input
-          id="history-from"
-          type="datetime-local"
-          value={dateFrom}
-          onChange={(e) => setDateFrom(e.target.value)}
-        />
+        <div className="history-field">
+          <label htmlFor="history-from">From</label>
+          <input
+            id="history-from"
+            type="datetime-local"
+            value={dateFrom}
+            onChange={(e) => setDateFrom(e.target.value)}
+          />
+        </div>
 
-        <label htmlFor="history-to">To</label>
-        <input
-          id="history-to"
-          type="datetime-local"
-          value={dateTo}
-          onChange={(e) => setDateTo(e.target.value)}
-        />
+        <div className="history-field">
+          <label htmlFor="history-to">To</label>
+          <input
+            id="history-to"
+            type="datetime-local"
+            value={dateTo}
+            onChange={(e) => setDateTo(e.target.value)}
+          />
+        </div>
 
-        <label htmlFor="history-sort">Sort by</label>
-        <select id="history-sort" value={sort} onChange={(e) => setSort(e.target.value)}>
-          {sortFields.map((field) => (
-            <option key={field} value={field}>
-              {field}
-            </option>
-          ))}
-        </select>
+        <div className="history-field">
+          <label htmlFor="history-sort">Sort by</label>
+          <select id="history-sort" value={sort} onChange={(e) => setSort(e.target.value)}>
+            {sortFields.map((field) => (
+              <option key={field} value={field}>
+                {field}
+              </option>
+            ))}
+          </select>
+        </div>
 
-        <label htmlFor="history-dir">Direction</label>
-        <select
-          id="history-dir"
-          value={dir}
-          onChange={(e) => setDir(e.target.value as 'asc' | 'desc')}
-        >
-          <option value="desc">Descending</option>
-          <option value="asc">Ascending</option>
-        </select>
+        <div className="history-field">
+          <label htmlFor="history-dir">Direction</label>
+          <select
+            id="history-dir"
+            value={dir}
+            onChange={(e) => setDir(e.target.value as 'asc' | 'desc')}
+          >
+            <option value="desc">Descending</option>
+            <option value="asc">Ascending</option>
+          </select>
+        </div>
 
-        <button type="submit" disabled={loading}>
+        <button className="history-submit" type="submit" disabled={loading}>
           {loading ? 'Searching…' : 'Search'}
         </button>
       </form>
 
-      {error && <p role="alert">{error}</p>}
+      {error && (
+        <p className="history-error" role="alert">
+          {error}
+        </p>
+      )}
 
       {hasQueried && (
         <>
-          <p>{total} total result{total === 1 ? '' : 's'}</p>
-          <table>
-            <thead>
-              {view === 'sightings' ? (
-                <tr>
-                  <th>Identifier</th>
-                  <th>Type</th>
-                  <th>Vendor</th>
-                  <th>First seen</th>
-                  <th>Last seen</th>
-                  <th>Count</th>
-                </tr>
-              ) : (
-                <tr>
-                  <th>Timestamp</th>
-                  <th>Type</th>
-                  <th>Identifier</th>
-                  <th>RSSI</th>
-                </tr>
-              )}
-            </thead>
-            <tbody>
-              {view === 'sightings'
-                ? (rows as SightingRow[]).map((row) => (
-                    <tr key={row.identifier}>
-                      <td>{row.identifier}</td>
-                      <td>{row.source_type}</td>
-                      <td>{row.vendor ?? ''}</td>
-                      <td>{formatTimestamp(row.first_seen)}</td>
-                      <td>{formatTimestamp(row.last_seen)}</td>
-                      <td>{row.count}</td>
-                    </tr>
-                  ))
-                : (rows as EventRow[]).map((row) => (
-                    <tr key={row.id}>
-                      <td>{formatTimestamp(row.ts)}</td>
-                      <td>{row.source_type}</td>
-                      <td>{row.identifier}</td>
-                      <td>{row.rssi ?? ''}</td>
-                    </tr>
-                  ))}
-            </tbody>
-          </table>
+          <p className="history-count">
+            {total} total result{total === 1 ? '' : 's'}
+          </p>
+          <div className="history-table-wrap">
+            <table className="history-table">
+              <thead>
+                {view === 'sightings' ? (
+                  <tr>
+                    <th>Identifier</th>
+                    <th>Type</th>
+                    <th>Vendor</th>
+                    <th>First seen</th>
+                    <th>Last seen</th>
+                    <th>Count</th>
+                  </tr>
+                ) : (
+                  <tr>
+                    <th>Timestamp</th>
+                    <th>Type</th>
+                    <th>Identifier</th>
+                    <th>RSSI</th>
+                  </tr>
+                )}
+              </thead>
+              <tbody>
+                {view === 'sightings'
+                  ? (rows as SightingRow[]).map((row) => (
+                      <tr key={row.identifier}>
+                        <td>{row.identifier}</td>
+                        <td>{row.source_type}</td>
+                        <td>{row.vendor ?? ''}</td>
+                        <td>{formatTimestamp(row.first_seen)}</td>
+                        <td>{formatTimestamp(row.last_seen)}</td>
+                        <td>{row.count}</td>
+                      </tr>
+                    ))
+                  : (rows as EventRow[]).map((row) => (
+                      <tr key={row.id}>
+                        <td>{formatTimestamp(row.ts)}</td>
+                        <td>{row.source_type}</td>
+                        <td>{row.identifier}</td>
+                        <td>{row.rssi ?? ''}</td>
+                      </tr>
+                    ))}
+              </tbody>
+            </table>
+          </div>
 
-          <div>
-            <button type="button" disabled={!hasPrev || loading} onClick={() => runQuery(offset - PAGE_SIZE)}>
+          <div className="history-pagination">
+            <button
+              type="button"
+              className="history-page-button"
+              disabled={!hasPrev || loading}
+              onClick={() => runQuery(offset - PAGE_SIZE)}
+            >
               Previous
             </button>
-            <button type="button" disabled={!hasNext || loading} onClick={() => runQuery(offset + PAGE_SIZE)}>
+            <button
+              type="button"
+              className="history-page-button"
+              disabled={!hasNext || loading}
+              onClick={() => runQuery(offset + PAGE_SIZE)}
+            >
               Next
             </button>
           </div>
