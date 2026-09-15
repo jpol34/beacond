@@ -10,7 +10,7 @@ import time
 from contextlib import contextmanager
 from dataclasses import dataclass
 from datetime import UTC, datetime
-from typing import Literal
+from typing import Annotated
 
 import psycopg
 import sse
@@ -22,7 +22,7 @@ from fastapi.responses import FileResponse
 from fastapi.staticfiles import StaticFiles
 from psycopg.rows import dict_row
 from psycopg_pool import ConnectionPool
-from pydantic import BaseModel, Field, field_validator
+from pydantic import BaseModel, Field, StringConstraints, field_validator
 from query_helpers import InvalidSortField, build_list_query
 from starlette.middleware.sessions import SessionMiddleware
 from vendor import lookup_vendor
@@ -40,6 +40,16 @@ INGEST_COLLECTOR_KEY = os.environ.get("INGEST_COLLECTOR_KEY")
 
 MAX_EXTRA_BYTES = 4096
 MAX_BATCH_SIZE = 500
+
+# source_type is an open-ended category name (not a fixed wifi/ble/tpms enum)
+# so new rtl_433-derived types don't require a code change -- just a
+# reasonable format/length sanity check. Must match the CHECK constraint in
+# ingest-api/migrations/0010.relax-source-type-check.sql.
+SOURCE_TYPE_PATTERN = r"^[a-z0-9_]+$"
+SOURCE_TYPE_MAX_LENGTH = 32
+SourceType = Annotated[
+    str, StringConstraints(pattern=SOURCE_TYPE_PATTERN, max_length=SOURCE_TYPE_MAX_LENGTH)
+]
 
 # GET /ui/sightings and GET /ui/events (session-gated history browsing).
 UI_HISTORY_DEFAULT_LIMIT = 50
@@ -238,7 +248,7 @@ def require_read_key(x_api_key: str | None = Header(default=None)) -> AuthContex
 
 class Event(BaseModel):
     ts: int | None = None
-    source_type: Literal["wifi", "ble", "tpms"]
+    source_type: SourceType
     identifier: str
     rssi: int | None = None
     extra: dict | None = None

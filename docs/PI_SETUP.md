@@ -1,7 +1,9 @@
 # Pi setup
 
-Sets up the Raspberry Pi 5 to run Kismet (WiFi/BLE) and rtl_433 (TPMS), plus the
-`collector` script that ships normalized events to the ingest API.
+Sets up the Raspberry Pi 5 to run Kismet (WiFi/BLE) and rtl_433 (RF metadata —
+TPMS, weather stations, doorbells, remotes, and whatever else the dongle
+decodes), plus the `collector` script that ships normalized events to the
+ingest API.
 
 ## 1. Flash the OS
 
@@ -125,16 +127,19 @@ After reboot, confirm the dongle is detected:
 rtl_test -t
 ```
 
-Test a TPMS capture. Use 315MHz for North American vehicles or 433MHz for most
-European ones (this should match the `TPMS_FREQUENCY` you set for the
-collector below):
+Test a capture. The collector hops between 315MHz (TPMS, some remotes) and
+433.92MHz (the other dominant North American ISM band — weather stations,
+doorbells, sensors, remotes) every 60 seconds by default; this should match
+the `RTL433_FREQUENCIES`/`RTL433_HOP_INTERVAL_SECONDS` you set for the
+collector below:
 
 ```bash
-rtl_433 -f 315M -F json   # or -f 433M
+rtl_433 -f 315M -f 433.92M -H 60 -F json
 ```
 
-Leave this running for a minute while a car with TPMS is within range/passing by
-to confirm you see decoded JSON lines.
+Leave this running for a couple of minutes to confirm you see decoded JSON
+lines across both bands (a passing car with TPMS, a nearby weather station,
+etc.).
 
 ## 5. Set up the collector
 

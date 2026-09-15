@@ -26,7 +26,10 @@ logger = logging.getLogger(__name__)
 
 KISMET_POLL_INTERVAL_SECONDS = int(os.environ.get("KISMET_POLL_INTERVAL_SECONDS", "3"))
 FLUSH_INTERVAL_SECONDS = int(os.environ.get("FLUSH_INTERVAL_SECONDS", "2"))
-TPMS_FREQUENCY = os.environ.get("TPMS_FREQUENCY", "315M")
+RTL433_FREQUENCIES = [
+    f.strip() for f in os.environ.get("RTL433_FREQUENCIES", "315M,433.92M").split(",") if f.strip()
+]
+RTL433_HOP_INTERVAL_SECONDS = int(os.environ.get("RTL433_HOP_INTERVAL_SECONDS", "60"))
 UPLOAD_BATCH_SIZE = int(os.environ.get("UPLOAD_BATCH_SIZE", "50"))
 WATCHDOG_POLL_INTERVAL_SECONDS = 5
 
@@ -187,7 +190,10 @@ def main() -> None:
         signal.signal(signal.SIGINT, _handle_signal)
         signal.signal(signal.SIGTERM, _handle_signal)
 
-        with Rtl433Source(frequency=TPMS_FREQUENCY) as rtl433:
+        with Rtl433Source(
+            frequencies=RTL433_FREQUENCIES,
+            hop_interval_seconds=RTL433_HOP_INTERVAL_SECONDS,
+        ) as rtl433:
             threads = start_live_threads(
                 kismet, rtl433, uploader, stop_event,
                 KISMET_POLL_INTERVAL_SECONDS, FLUSH_INTERVAL_SECONDS,
