@@ -35,3 +35,9 @@ concerns include (but aren't limited to):
 Issues in third-party dependencies (Kismet, rtl_433, FastAPI, etc.) should be
 reported to those projects directly, unless this project's use of them
 introduces the vulnerability.
+
+## Accepted risks
+
+- `POST /ui/login` (the web UI's shared-password login) has no rate
+  limiting. This is accepted: it's a single shared password for a
+  single-operator tool, not a multi-tenant service.

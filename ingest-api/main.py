@@ -12,6 +12,7 @@ from datetime import UTC, datetime
 from typing import Literal
 
 import psycopg
+import ui_auth
 from api_key_hash import hash_key
 from fastapi import Depends, FastAPI, Header, HTTPException
 from fastapi.responses import FileResponse
@@ -19,6 +20,7 @@ from fastapi.staticfiles import StaticFiles
 from psycopg.rows import dict_row
 from psycopg_pool import ConnectionPool
 from pydantic import BaseModel, Field, field_validator
+from starlette.middleware.sessions import SessionMiddleware
 from vendor import lookup_vendor
 
 logger = logging.getLogger(__name__)
@@ -54,6 +56,18 @@ IDEMPOTENCY_SWEEP_PROBABILITY = 0.01
 pool = ConnectionPool(DATABASE_URL, min_size=1, max_size=10, open=False)
 
 app = FastAPI(title="rf-presence-collector ingest API")
+
+# Browser-session auth for the human-facing web UI (separate from the
+# x-api-key/AuthContext system above -- see ui_auth.py).
+app.add_middleware(
+    SessionMiddleware,
+    secret_key=os.environ["UI_SESSION_SECRET"],
+    session_cookie="beacond_ui_session",
+    max_age=60 * 60 * 24 * 30,  # 30 days
+    same_site="lax",
+    https_only=os.environ.get("UI_COOKIE_SECURE", "true") == "true",
+)
+app.include_router(ui_auth.router)
 
 
 @contextmanager
