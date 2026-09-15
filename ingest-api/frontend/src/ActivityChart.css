@@ -1,7 +1,9 @@
+/* The page's one signature visual: no border and more breathing room than
+ * the flattened stat tiles/live table below, so it reads as the main event
+ * rather than one box among several of equal weight. */
 .activity-chart {
   background: var(--surface);
-  border: 1px solid var(--border);
-  padding: 1rem 1.1rem 0.9rem;
+  padding: 1.5rem 1.75rem 1.25rem;
 }
 
 .activity-chart-header {
@@ -40,6 +42,11 @@
   width: 0.6rem;
   height: 0.6rem;
   display: inline-block;
+}
+
+.legend-count {
+  font-family: var(--font-mono);
+  color: var(--text);
 }
 
 /* The waterfall: one column per one-minute bucket, one row per source type.

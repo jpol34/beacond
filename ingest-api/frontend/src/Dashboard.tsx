@@ -75,6 +75,14 @@ function Dashboard({ onSessionExpired }: DashboardProps) {
 
   const eventsPerMinute = useMemo(() => computeEventsPerMinute(activityBuckets), [activityBuckets])
 
+  const deviceCountsByType = useMemo(() => {
+    const counts: Record<string, number> = {}
+    for (const entry of stats?.devices_by_type ?? []) {
+      counts[entry.source_type] = entry.device_count
+    }
+    return counts
+  }, [stats])
+
   useEffect(() => {
     let cancelled = false
 
@@ -148,6 +156,10 @@ function Dashboard({ onSessionExpired }: DashboardProps) {
 
     source.addEventListener('sighting', (event) => {
       const sighting: LiveSighting = JSON.parse((event as MessageEvent).data)
+      // Only genuinely new devices, not every re-sighting of a known one —
+      // at real traffic volume the unfiltered feed churns multiple times a
+      // second and is unreadable.
+      if (!sighting.is_new) return
       setLiveSightings((prev) => [sighting, ...prev].slice(0, MAX_LIVE_SIGHTINGS))
       setHighlightKey(sightingKey(sighting))
       window.clearTimeout(highlightTimeoutId)
@@ -204,7 +216,7 @@ function Dashboard({ onSessionExpired }: DashboardProps) {
         </span>
       </div>
 
-      <ActivityChart buckets={activityBuckets} />
+      <ActivityChart buckets={activityBuckets} deviceCounts={deviceCountsByType} />
 
       <div className="stat-tiles">
         <div className="stat-tile">
@@ -218,21 +230,6 @@ function Dashboard({ onSessionExpired }: DashboardProps) {
         <div className="stat-tile">
           <span className="stat-value">{stats?.unique_devices_last_24h ?? '—'}</span>
           <span className="stat-label">Unique Devices (24h)</span>
-        </div>
-        <div className="stat-tile">
-          <span className="stat-label">Devices by Type</span>
-          {stats && stats.devices_by_type.length > 0 ? (
-            <ul className="device-type-list">
-              {stats.devices_by_type.map((entry) => (
-                <li key={entry.source_type}>
-                  <span>{formatSourceType(entry.source_type)}</span>
-                  <span>{entry.device_count}</span>
-                </li>
-              ))}
-            </ul>
-          ) : (
-            <span className="stat-value">—</span>
-          )}
         </div>
       </div>
 
