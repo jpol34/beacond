@@ -94,6 +94,25 @@ worth knowing before writing a new one:
   since Postgres 12 given a validated matching `CHECK`), then drop the now
   redundant `CHECK`.
 
+## Frontend development
+
+`ingest-api/frontend/` is a Vite + React + TypeScript project, built into
+`frontend/dist` and served by `ingest-api` itself (same origin, no separate
+service or CORS setup). For iterative frontend work, run Vite's dev server
+against the dockerized backend instead of rebuilding the Docker image on
+every change:
+
+```bash
+docker compose up -d postgres ingest-api  # backend on :8000
+cd ingest-api/frontend
+npm install
+npm run dev                               # frontend on :5173, API calls proxied to :8000
+```
+
+The proxy is configured in `vite.config.ts`'s `server.proxy`. Run
+`npx tsc --noEmit` and `npm run build` before opening a PR that touches the
+frontend; CI runs the same checks.
+
 ## Deploying `ingest-api`
 
 `ingest-api/Dockerfile` starts uvicorn on `${PORT:-8000}`. Railway injects

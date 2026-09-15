@@ -14,6 +14,8 @@ from typing import Literal
 import psycopg
 from api_key_hash import hash_key
 from fastapi import Depends, FastAPI, Header, HTTPException
+from fastapi.responses import FileResponse
+from fastapi.staticfiles import StaticFiles
 from psycopg.rows import dict_row
 from psycopg_pool import ConnectionPool
 from pydantic import BaseModel, Field, field_validator
@@ -482,3 +484,18 @@ def stats(site: str | None = None, auth: AuthContext = Depends(require_read_key)
         raise HTTPException(status_code=404, detail=f"no such site: {site!r}")
 
     return {"sites": list(by_site.values())}
+
+
+# Serves the built frontend (see ingest-api/frontend/). Gated on the dist
+# directory existing so `pytest` runs without a built frontend don't crash --
+# registered last so it can never shadow an API route above, or a future
+# `/ui/*` route.
+_FRONTEND_DIST = os.path.join(os.path.dirname(__file__), "frontend", "dist")
+
+if os.path.isdir(_FRONTEND_DIST):
+    _assets_dir = os.path.join(_FRONTEND_DIST, "assets")
+    app.mount("/assets", StaticFiles(directory=_assets_dir), name="assets")
+
+    @app.get("/{full_path:path}")
+    def spa_fallback(full_path: str) -> FileResponse:
+        return FileResponse(os.path.join(_FRONTEND_DIST, "index.html"))
