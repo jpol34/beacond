@@ -119,9 +119,24 @@
   margin-bottom: 0.6rem;
 }
 
+/* Scroll shadows on the leading/trailing edges hint that a narrow viewport
+ * can scroll to reveal more columns. The two edge gradients use
+ * background-attachment: local so they scroll with the content and vanish
+ * once that edge is reached; the two shadow gradients stay fixed to the
+ * viewport (background-attachment: scroll) so they're only ever visible
+ * behind the local gradient's transparent side. */
 .live-sightings-scroll {
   overflow-x: auto;
   border-top: 1px solid var(--border);
+  background:
+    linear-gradient(to right, var(--surface) 50%, transparent) left,
+    linear-gradient(to left, var(--surface) 50%, transparent) right,
+    linear-gradient(to right, rgba(0, 0, 0, 0.35), transparent) left,
+    linear-gradient(to left, rgba(0, 0, 0, 0.35), transparent) right;
+  background-repeat: no-repeat;
+  background-color: var(--surface);
+  background-size: 1.5rem 100%, 1.5rem 100%, 0.75rem 100%, 0.75rem 100%;
+  background-attachment: local, local, scroll, scroll;
 }
 
 .live-sightings table {
@@ -171,7 +186,6 @@
 
 @media (max-width: 40rem) {
   .stat-tiles {
-    grid-template-columns: repeat(3, 1fr);
     gap: 0.75rem;
   }
 }

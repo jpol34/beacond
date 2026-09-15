@@ -104,9 +104,20 @@
   margin: 0 0 0.6rem;
 }
 
+/* Scroll shadows hint that a narrow viewport can scroll to reveal more
+ * columns — same technique as the Dashboard's live-sightings table. */
 .history-table-wrap {
   overflow-x: auto;
   border: 1px solid var(--border);
+  background:
+    linear-gradient(to right, var(--surface) 50%, transparent) left,
+    linear-gradient(to left, var(--surface) 50%, transparent) right,
+    linear-gradient(to right, rgba(0, 0, 0, 0.35), transparent) left,
+    linear-gradient(to left, rgba(0, 0, 0, 0.35), transparent) right;
+  background-repeat: no-repeat;
+  background-color: var(--surface);
+  background-size: 1.5rem 100%, 1.5rem 100%, 0.75rem 100%, 0.75rem 100%;
+  background-attachment: local, local, scroll, scroll;
 }
 
 .history-table {
