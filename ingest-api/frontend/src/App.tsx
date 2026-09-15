@@ -1,5 +1,6 @@
 import { useState } from 'react'
 import type { FormEvent } from 'react'
+import Dashboard from './Dashboard'
 
 function App() {
   const [loggedIn, setLoggedIn] = useState(false)
@@ -51,10 +52,10 @@ function App() {
   return (
     <main>
       <h1>beacond</h1>
-      <p>Logged in.</p>
       <button type="button" onClick={handleLogout}>
         Log out
       </button>
+      <Dashboard onSessionExpired={() => setLoggedIn(false)} />
     </main>
   )
 }
