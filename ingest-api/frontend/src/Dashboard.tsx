@@ -1,7 +1,11 @@
 import { useEffect, useRef, useState } from 'react'
+import ActivityChart, { type ActivityBucket } from './ActivityChart'
 
 const POLL_INTERVAL_MS = 20_000
 const MAX_LIVE_SIGHTINGS = 20
+// Bounds memory for the client-side activity window: comfortably more than
+// the 60 one-minute buckets x 3 source types ActivityChart actually renders.
+const MAX_ACTIVITY_BUCKETS = 500
 
 interface DeviceTypeCount {
   source_type: string
@@ -41,8 +45,35 @@ function Dashboard({ onSessionExpired }: DashboardProps) {
   const [stats, setStats] = useState<Stats | null>(null)
   const [error, setError] = useState<string | null>(null)
   const [liveSightings, setLiveSightings] = useState<LiveSighting[]>([])
+  const [activityBuckets, setActivityBuckets] = useState<ActivityBucket[]>([])
   const onSessionExpiredRef = useRef(onSessionExpired)
   onSessionExpiredRef.current = onSessionExpired
+
+  useEffect(() => {
+    let cancelled = false
+
+    async function fetchActivity() {
+      try {
+        const response = await fetch('/ui/activity', { credentials: 'same-origin' })
+        if (cancelled) return
+        if (response.status === 401) {
+          onSessionExpiredRef.current()
+          return
+        }
+        if (!response.ok) return
+        const data: { buckets: ActivityBucket[] } = await response.json()
+        setActivityBuckets(data.buckets)
+      } catch {
+        // The chart just stays empty/stale; the stat tiles' own error
+        // banner above already covers "something's wrong" for this view.
+      }
+    }
+
+    fetchActivity()
+    return () => {
+      cancelled = true
+    }
+  }, [])
 
   useEffect(() => {
     let cancelled = false
@@ -89,6 +120,20 @@ function Dashboard({ onSessionExpired }: DashboardProps) {
     source.addEventListener('sighting', (event) => {
       const sighting: LiveSighting = JSON.parse((event as MessageEvent).data)
       setLiveSightings((prev) => [sighting, ...prev].slice(0, MAX_LIVE_SIGHTINGS))
+    })
+
+    source.addEventListener('activity_bucket', (event) => {
+      const payload: { buckets: ActivityBucket[] } = JSON.parse((event as MessageEvent).data)
+      setActivityBuckets((prev) => {
+        // Upsert by (bucket, source_type): the broadcast resends the current
+        // minute's full per-source-type counts on every ingest, so a
+        // matching key replaces its stale count instead of duplicating it.
+        const merged = new Map(prev.map((b) => [`${b.bucket}:${b.source_type}`, b]))
+        for (const b of payload.buckets) {
+          merged.set(`${b.bucket}:${b.source_type}`, b)
+        }
+        return [...merged.values()].slice(-MAX_ACTIVITY_BUCKETS)
+      })
     })
 
     source.onerror = () => {
@@ -138,6 +183,7 @@ function Dashboard({ onSessionExpired }: DashboardProps) {
           )}
         </div>
       </div>
+      <ActivityChart buckets={activityBuckets} />
       <div className="live-sightings">
         <h3>Live Sightings</h3>
         {liveSightings.length === 0 ? (
