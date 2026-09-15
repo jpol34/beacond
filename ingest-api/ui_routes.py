@@ -61,6 +61,36 @@ def ui_stats(_: None = Depends(ui_auth.require_ui_session)):
     return aggregate_stats(by_site)
 
 
+ACTIVITY_WINDOW_SECONDS = 60 * 60
+
+
+@router.get("/activity")
+def ui_activity(_: None = Depends(ui_auth.require_ui_session)):
+    """Per-minute, per-source-type event counts for the last hour.
+
+    Uses the same unix-math bucket expression (`ts - (ts %% 60)`) as the SSE
+    `activity_bucket` event published from `main.ingest_events()`, and the
+    same `{"buckets": [{"bucket", "source_type", "count"}, ...]}` shape, so
+    the frontend can merge live updates into this initial fetch without
+    reshaping either side.
+    """
+    import main
+
+    now = int(datetime.now(UTC).timestamp())
+    window_start = now - ACTIVITY_WINDOW_SECONDS
+
+    with main.get_conn() as conn, conn.cursor(row_factory=dict_row) as cur:
+        cur.execute(
+            "SELECT (ts - (ts %% 60)) AS bucket, source_type, COUNT(*) AS count "
+            "FROM raw_events WHERE ts >= %s "
+            "GROUP BY bucket, source_type ORDER BY bucket",
+            (window_start,),
+        )
+        buckets = cur.fetchall()
+
+    return {"buckets": buckets}
+
+
 @router.get("/stream")
 async def ui_stream(request: Request, _: None = Depends(ui_auth.require_ui_session)):
     async def event_gen():
