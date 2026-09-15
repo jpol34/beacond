@@ -7,6 +7,9 @@ sys.path.insert(0, os.path.join(os.path.dirname(__file__), ".."))
 os.environ.setdefault("DATABASE_URL", "postgresql://u:p@localhost:5432/db")
 os.environ.setdefault("INGEST_API_KEY", "admin-test-key")
 os.environ.setdefault("INGEST_COLLECTOR_KEY", "collector-test-key")
+os.environ.setdefault("UI_PASSWORD", "ui-test-password")
+os.environ.setdefault("UI_SESSION_SECRET", "ui-test-session-secret")
+os.environ.setdefault("UI_COOKIE_SECURE", "false")
 
 import main
 import psycopg

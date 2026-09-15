@@ -23,6 +23,9 @@ services:
       DATABASE_URL: postgresql://beacond:beacond@postgres:5432/beacond
       INGEST_API_KEY: ${INGEST_API_KEY:-local-admin-key}
       INGEST_COLLECTOR_KEY: ${INGEST_COLLECTOR_KEY:-local-collector-key}
+      UI_PASSWORD: ${UI_PASSWORD:-local-dev-password}
+      UI_SESSION_SECRET: ${UI_SESSION_SECRET:-local-dev-session-secret-do-not-use-in-prod}
+      UI_COOKIE_SECURE: ${UI_COOKIE_SECURE:-false}
     depends_on:
       postgres:
         condition: service_healthy
