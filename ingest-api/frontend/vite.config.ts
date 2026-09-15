@@ -14,6 +14,7 @@ export default defineConfig({
       '/events': 'http://localhost:8000',
       '/sightings': 'http://localhost:8000',
       '/stats': 'http://localhost:8000',
+      '/ui': 'http://localhost:8000',
     },
   },
 })
