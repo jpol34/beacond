@@ -1,0 +1,176 @@
+.history-tabs {
+  display: flex;
+  gap: 0.25rem;
+  margin-bottom: 1.25rem;
+}
+
+.history-tab {
+  background: transparent;
+  border: 1px solid transparent;
+  border-bottom: 2px solid transparent;
+  color: var(--text-dim);
+  font-family: var(--font-sans);
+  font-size: 0.9rem;
+  font-weight: 500;
+  padding: 0.4rem 0.65rem;
+  cursor: pointer;
+}
+
+.history-tab:hover {
+  color: var(--text);
+}
+
+.history-tab[aria-pressed='true'] {
+  color: var(--signal);
+  border-bottom-color: var(--signal);
+}
+
+.history-filters {
+  display: grid;
+  grid-template-columns: repeat(auto-fit, minmax(9.5rem, 1fr));
+  gap: 0.85rem 1rem;
+  align-items: end;
+  padding: 1rem;
+  margin-bottom: 1.25rem;
+  background: var(--surface);
+  border: 1px solid var(--border);
+}
+
+.history-field {
+  display: flex;
+  flex-direction: column;
+  gap: 0.35rem;
+  min-width: 0;
+}
+
+.history-field label {
+  font-family: var(--font-sans);
+  font-size: 0.8rem;
+  color: var(--text-dim);
+}
+
+.history-field input,
+.history-field select {
+  background: var(--bg);
+  border: 1px solid var(--border);
+  color: var(--text);
+  font-family: var(--font-mono);
+  font-size: 0.9rem;
+  padding: 0.45rem 0.55rem;
+  width: 100%;
+}
+
+.history-field select {
+  font-family: var(--font-sans);
+}
+
+.history-field input:focus-visible,
+.history-field select:focus-visible {
+  border-color: var(--signal);
+}
+
+.history-submit {
+  background: var(--signal-dim);
+  color: var(--bg);
+  border: none;
+  font-family: var(--font-sans);
+  font-weight: 600;
+  font-size: 0.9rem;
+  padding: 0.5rem 0.9rem;
+  cursor: pointer;
+  align-self: end;
+  height: fit-content;
+}
+
+.history-submit:hover {
+  background: var(--signal);
+}
+
+.history-submit:disabled {
+  background: var(--signal-dim);
+  opacity: 0.6;
+  cursor: default;
+}
+
+.history-error {
+  color: var(--tpms);
+  font-size: 0.9rem;
+}
+
+.history-count {
+  font-family: var(--font-mono);
+  color: var(--text-dim);
+  font-size: 0.85rem;
+  margin: 0 0 0.6rem;
+}
+
+.history-table-wrap {
+  overflow-x: auto;
+  border: 1px solid var(--border);
+}
+
+.history-table {
+  width: 100%;
+  border-collapse: collapse;
+  font-size: 0.9rem;
+}
+
+.history-table th,
+.history-table td {
+  padding: 0.55rem 0.75rem;
+  text-align: left;
+  border-bottom: 1px solid var(--border);
+  white-space: nowrap;
+}
+
+.history-table th {
+  font-family: var(--font-sans);
+  font-weight: 600;
+  color: var(--text-dim);
+  background: var(--surface);
+}
+
+.history-table td {
+  font-family: var(--font-mono);
+  color: var(--text);
+}
+
+.history-table tbody tr:last-child td {
+  border-bottom: none;
+}
+
+.history-pagination {
+  display: flex;
+  gap: 0.5rem;
+  margin-top: 1rem;
+}
+
+.history-page-button {
+  background: transparent;
+  border: 1px solid var(--border);
+  color: var(--text-dim);
+  font-family: var(--font-sans);
+  font-size: 0.85rem;
+  padding: 0.4rem 0.85rem;
+  cursor: pointer;
+}
+
+.history-page-button:hover:not(:disabled) {
+  color: var(--text);
+  border-color: var(--signal-dim);
+}
+
+.history-page-button:disabled {
+  opacity: 0.4;
+  cursor: default;
+}
+
+@media (max-width: 30rem) {
+  .history-filters {
+    grid-template-columns: 1fr;
+  }
+
+  .history-submit {
+    align-self: stretch;
+  }
+}
