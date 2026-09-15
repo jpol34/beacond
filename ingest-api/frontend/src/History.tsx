@@ -1,5 +1,6 @@
-import { useState } from 'react'
+import { useEffect, useState } from 'react'
 import type { FormEvent } from 'react'
+import { formatSourceType } from './sourceTypeLabel'
 import './History.css'
 
 type View = 'sightings' | 'events'
@@ -49,13 +50,6 @@ function formatTimestamp(ts: number | null): string {
   return new Date(ts * 1000).toLocaleString()
 }
 
-function formatSourceType(sourceType: string): string {
-  if (sourceType === 'ble') return 'BLE'
-  if (sourceType === 'tpms') return 'TPMS'
-  if (sourceType === 'wifi') return 'WiFi'
-  return sourceType
-}
-
 const SORT_FIELD_LABELS: Record<string, string> = {
   identifier: 'Identifier',
   source_type: 'Source type',
@@ -87,6 +81,31 @@ function History() {
   const [total, setTotal] = useState<number | null>(null)
   const [loading, setLoading] = useState(false)
   const [error, setError] = useState<string | null>(null)
+  // Populated from /ui/stats so the filter covers whatever source_type
+  // values actually exist rather than a hardcoded list — source_type is an
+  // exact-match query param, so a dropdown of known values avoids typos/case
+  // mismatches a free-text field would silently return zero results for.
+  const [knownSourceTypes, setKnownSourceTypes] = useState<string[]>([])
+
+  useEffect(() => {
+    let cancelled = false
+    async function fetchSourceTypes() {
+      try {
+        const response = await fetch('/ui/stats', { credentials: 'same-origin' })
+        if (cancelled || !response.ok) return
+        const data: { devices_by_type: { source_type: string }[] } = await response.json()
+        if (cancelled) return
+        setKnownSourceTypes([...new Set(data.devices_by_type.map((d) => d.source_type))].sort())
+      } catch {
+        // The filter just falls back to "Any" only — not worth surfacing an
+        // error banner for a secondary dropdown population.
+      }
+    }
+    fetchSourceTypes()
+    return () => {
+      cancelled = true
+    }
+  }, [])
 
   async function runQuery(nextOffset: number) {
     setLoading(true)
@@ -199,9 +218,11 @@ function History() {
             onChange={(e) => setSourceType(e.target.value)}
           >
             <option value="">Any</option>
-            <option value="wifi">WiFi</option>
-            <option value="ble">BLE</option>
-            <option value="tpms">TPMS</option>
+            {knownSourceTypes.map((t) => (
+              <option key={t} value={t}>
+                {formatSourceType(t)}
+              </option>
+            ))}
           </select>
         </div>
 

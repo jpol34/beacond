@@ -1,5 +1,6 @@
 import { useEffect, useMemo, useRef, useState } from 'react'
 import ActivityChart, { type ActivityBucket } from './ActivityChart'
+import { formatSourceType } from './sourceTypeLabel'
 import './Dashboard.css'
 
 const POLL_INTERVAL_MS = 20_000
@@ -38,13 +39,6 @@ interface LiveSighting {
 
 interface DashboardProps {
   onSessionExpired: () => void
-}
-
-function formatSourceType(sourceType: string): string {
-  if (sourceType === 'ble') return 'BLE'
-  if (sourceType === 'tpms') return 'TPMS'
-  if (sourceType === 'wifi') return 'WiFi'
-  return sourceType
 }
 
 function sightingKey(sighting: LiveSighting): string {

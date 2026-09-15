@@ -13,6 +13,15 @@
   --wifi: #ffb000;
   --ble: #5fd0c0;
   --tpms: #e0574a;
+  /* Dedicated slot for the collector's fallback rtl_433 category (ticket
+   * #48) and generic overflow slots for any further source_type beyond the
+   * curated set — same phosphor family (saturated, mid-lightness hues) as
+   * the three tokens above, spaced around the wheel so they stay visually
+   * distinct from each other and from wifi/ble/tpms. */
+  --rf: hsl(280, 60%, 68%);
+  --source-alt-1: hsl(140, 55%, 55%);
+  --source-alt-2: hsl(320, 60%, 64%);
+  --source-alt-3: hsl(210, 65%, 62%);
   --text: #e8e4d8;
   --text-dim: #8f8b7d;
 
