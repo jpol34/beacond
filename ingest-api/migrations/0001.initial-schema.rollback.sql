@@ -1,2 +1,7 @@
+DROP TABLE IF EXISTS idempotency_keys;
+DROP TABLE IF EXISTS api_keys;
 DROP TABLE IF EXISTS sightings;
 DROP TABLE IF EXISTS raw_events;
+DROP TABLE IF EXISTS devices;
+DROP TABLE IF EXISTS source_types;
+DROP TABLE IF EXISTS sites;

@@ -1,4 +1,0 @@
-ALTER TABLE idempotency_keys
-DROP CONSTRAINT idempotency_keys_site_id_not_null;
-ALTER TABLE sightings DROP CONSTRAINT sightings_site_id_not_null;
-ALTER TABLE raw_events DROP CONSTRAINT raw_events_site_id_not_null;
