@@ -41,10 +41,6 @@ on a `default` site (see `ingest-api/.env.example`). A site-scoped key keeps
 the existing response shape from `GET /sightings`, `GET /events`, and
 `GET /stats`, with one addition: every row now includes a `site` field.
 
-Don't create a second site until migration `0009` has been applied on your
-deployment. See `ingest-api/migrations-post-soak/README.md` and the migration
-notes in `CONTRIBUTING.md` for why.
-
 ## Hardware
 
 - Raspberry Pi 5, PoE-powered, outdoor-mounted
