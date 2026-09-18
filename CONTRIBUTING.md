@@ -123,6 +123,13 @@ respond` even though the container's own logs show a clean startup. Don't
 hardcode a port number in the start command; always read it from `PORT`
 with a fallback for local `docker compose` use, where `PORT` isn't set.
 
+`ingest-api`'s non-database secrets (`INGEST_API_KEY`, `INGEST_COLLECTOR_KEY`,
+`UI_PASSWORD`, `UI_SESSION_SECRET`) are kept in Strongbox and pushed to
+Railway's environment with `deploy/railway/push-secrets.ps1`, run manually
+from a machine with the Strongbox module and an authenticated Railway CLI.
+`DATABASE_URL` comes from Railway's own Postgres plugin and isn't part of
+this script.
+
 ## Submitting changes
 
 1. Open an issue first for anything beyond a small fix, so we can agree on
