@@ -1,3 +1,6 @@
+import os
+
+import psycopg
 import sse
 from conftest import requires_db
 
@@ -164,3 +167,63 @@ def test_post_events_response_unaffected_by_broadcast_failure(client, monkeypatc
     )
     assert resp.status_code == 200
     assert resp.json() == {"ingested": 1}
+
+
+@requires_db
+def test_repeat_identifier_reuses_one_devices_row(client):
+    for _ in range(3):
+        client.post(
+            "/events",
+            json={"events": [{"source_type": "wifi", "identifier": "11:22:33:44:55:99"}]},
+            headers=WRITE_HEADERS,
+        )
+
+    with psycopg.connect(os.environ["DATABASE_URL"]) as conn, conn.cursor() as cur:
+        cur.execute(
+            "SELECT COUNT(*) FROM devices WHERE identifier = %s", ("11:22:33:44:55:99",)
+        )
+        assert cur.fetchone()[0] == 1
+
+
+@requires_db
+def test_unrecognized_source_type_auto_registers(client):
+    resp = client.post(
+        "/events",
+        json={"events": [{"source_type": "schrader", "identifier": "sensor-42"}]},
+        headers=WRITE_HEADERS,
+    )
+    assert resp.status_code == 200
+
+    with psycopg.connect(os.environ["DATABASE_URL"]) as conn, conn.cursor() as cur:
+        cur.execute("SELECT 1 FROM source_types WHERE code = 'schrader'")
+        assert cur.fetchone() is not None
+
+
+@requires_db
+def test_promoted_fields_extracted_from_extra(client):
+    resp = client.post(
+        "/events",
+        json={
+            "events": [
+                {
+                    "source_type": "tpms",
+                    "identifier": "sensor-99",
+                    "extra": {"pressure_kPa": 220.5, "temperature_C": 30.0, "mic": "CRC"},
+                }
+            ]
+        },
+        headers=WRITE_HEADERS,
+    )
+    assert resp.status_code == 200
+
+    with psycopg.connect(os.environ["DATABASE_URL"]) as conn, conn.cursor() as cur:
+        cur.execute(
+            "SELECT pressure_kpa, temperature_c, extra FROM raw_events "
+            "JOIN devices ON devices.id = raw_events.device_id "
+            "WHERE devices.identifier = %s",
+            ("sensor-99",),
+        )
+        pressure_kpa, temperature_c, extra = cur.fetchone()
+        assert pressure_kpa == 220.5
+        assert temperature_c == 30.0
+        assert extra == {"mic": "CRC"}

@@ -20,7 +20,7 @@ def _post_event(client, *, ts, source_type, identifier, rssi=None):
 def _set_vendor(identifier: str, vendor: str) -> None:
     with psycopg.connect(os.environ["DATABASE_URL"]) as conn, conn.cursor() as cur:
         cur.execute(
-            "UPDATE sightings SET vendor = %s WHERE identifier = %s", (vendor, identifier)
+            "UPDATE devices SET vendor = %s WHERE identifier = %s", (vendor, identifier)
         )
 
 
