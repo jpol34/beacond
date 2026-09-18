@@ -10,9 +10,9 @@ CREATE TABLE sites (
 INSERT INTO sites (slug, display_name, created_at)
 VALUES ('default', 'Default', extract(EPOCH FROM now())::BIGINT);
 
--- source_type is an open-ended category name (wifi/ble, or any rtl_433 decoder name),
--- registered here on first use rather than pre-declared, so a new rtl_433 decoder type
--- never requires a migration.
+-- source_type is an open-ended category name (wifi/ble, or any rtl_433
+-- decoder name), registered here on first use rather than pre-declared, so a
+-- new rtl_433 decoder type never requires a migration.
 CREATE TABLE source_types (
     code TEXT PRIMARY KEY CHECK (code ~ '^[a-z0-9_]+$' AND length(code) <= 32),
     description TEXT
@@ -31,9 +31,10 @@ CREATE TABLE devices (
 
 CREATE INDEX idx_devices_site_id_source_type ON devices (site_id, source_type);
 
--- Append-only ingest log. pressure_kpa/temperature_c/humidity/battery_ok (TPMS) and
--- channel/manuf_raw/ap_name (Kismet) are the fields queried often enough to warrant a
--- real column; anything else a decoder reports lives in `extra`.
+-- Append-only ingest log. pressure_kpa/temperature_c/humidity/battery_ok
+-- (TPMS) and channel/manuf_raw/ap_name (Kismet) are the fields queried often
+-- enough to warrant a real column; anything else a decoder reports lives in
+-- `extra`.
 CREATE TABLE raw_events (
     id BIGSERIAL PRIMARY KEY,
     ts BIGINT NOT NULL,
@@ -50,12 +51,15 @@ CREATE TABLE raw_events (
     site_id BIGINT NOT NULL REFERENCES sites (id)
 );
 
-CREATE INDEX idx_raw_events_ts_brin ON raw_events USING BRIN (ts);
+CREATE INDEX idx_raw_events_ts_brin ON raw_events USING brin (ts);
 CREATE INDEX idx_raw_events_site_id_ts ON raw_events (site_id, ts DESC);
 CREATE INDEX idx_raw_events_device_id ON raw_events (device_id);
-CREATE INDEX idx_raw_events_pressure_kpa ON raw_events (pressure_kpa) WHERE pressure_kpa IS NOT NULL;
-CREATE INDEX idx_raw_events_temperature_c ON raw_events (temperature_c) WHERE temperature_c IS NOT NULL;
-CREATE INDEX idx_raw_events_extra_gin ON raw_events USING GIN (extra jsonb_path_ops);
+CREATE INDEX idx_raw_events_pressure_kpa
+ON raw_events (pressure_kpa) WHERE pressure_kpa IS NOT NULL;
+CREATE INDEX idx_raw_events_temperature_c
+ON raw_events (temperature_c) WHERE temperature_c IS NOT NULL;
+CREATE INDEX idx_raw_events_extra_gin
+ON raw_events USING gin (extra jsonb_path_ops);
 
 -- Per-device rollup, incrementally upserted on every ingested event.
 CREATE TABLE sightings (
@@ -66,7 +70,8 @@ CREATE TABLE sightings (
     count BIGINT NOT NULL DEFAULT 0
 );
 
-CREATE INDEX idx_sightings_site_id_last_seen ON sightings (site_id, last_seen DESC);
+CREATE INDEX idx_sightings_site_id_last_seen
+ON sightings (site_id, last_seen DESC);
 
 CREATE TABLE api_keys (
     id BIGSERIAL PRIMARY KEY,
