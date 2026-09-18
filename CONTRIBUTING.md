@@ -21,7 +21,7 @@ pip install -r requirements-dev.txt -r ingest-api/requirements.txt -r collector/
 
 ```bash
 ruff check .
-sqlfluff lint ingest-api/migrations/ ingest-api/migrations-post-soak/
+sqlfluff lint ingest-api/migrations/
 ```
 
 ## Running tests
@@ -35,9 +35,7 @@ pytest collector/tests/
 `INGEST_COLLECTOR_KEY` set in the environment; see `ingest-api/.env.example`.
 The DB-backed tests (`test_events_db.py`, `test_auth_db.py`,
 `test_multisite_db.py`) apply migrations to whatever `DATABASE_URL` points
-at -- including the post-soak migrations in `migrations-post-soak/`, since
-the suite exercises the full feature's end state -- and skip themselves
-automatically if no Postgres is reachable there. Run
+at, and skip themselves automatically if no Postgres is reachable there. Run
 `docker compose up -d postgres` first to exercise them locally. The rest of
 the suite (validation, `vendor.py`) doesn't need a database at all.
 
@@ -128,9 +126,9 @@ with a fallback for local `docker compose` use, where `PORT` isn't set.
 1. Open an issue first for anything beyond a small fix, so we can agree on
    the approach.
 2. Keep PRs focused — one logical change per PR.
-3. Make sure `ruff check .`, `sqlfluff lint ingest-api/migrations/
-   ingest-api/migrations-post-soak/`, and both test suites pass locally
-   before opening a PR; CI runs the same checks.
+3. Make sure `ruff check .`, `sqlfluff lint ingest-api/migrations/`, and
+   both test suites pass locally before opening a PR; CI runs the same
+   checks.
 4. Describe what changed and why in the PR description.
 
 ## Reporting security issues
