@@ -25,7 +25,7 @@ from psycopg_pool import ConnectionPool
 from pydantic import BaseModel, Field, StringConstraints, field_validator
 from query_helpers import InvalidSortField, build_list_query
 from starlette.middleware.sessions import SessionMiddleware
-from vendor import lookup_vendor
+from vendor import is_locally_administered, lookup_vendor
 
 logger = logging.getLogger(__name__)
 
@@ -43,13 +43,26 @@ MAX_BATCH_SIZE = 500
 
 # source_type is an open-ended category name (not a fixed wifi/ble/tpms enum)
 # so new rtl_433-derived types don't require a code change -- just a
-# reasonable format/length sanity check. Must match the CHECK constraint in
-# ingest-api/migrations/0010.relax-source-type-check.sql.
+# reasonable format/length sanity check. Must match the CHECK constraint on
+# source_types.code in ingest-api/migrations/0001.initial-schema.sql.
 SOURCE_TYPE_PATTERN = r"^[a-z0-9_]+$"
 SOURCE_TYPE_MAX_LENGTH = 32
 SourceType = Annotated[
     str, StringConstraints(pattern=SOURCE_TYPE_PATTERN, max_length=SOURCE_TYPE_MAX_LENGTH)
 ]
+
+# Keys an incoming event's `extra` dict may carry that have a dedicated column
+# on raw_events. Popped out of `extra` before insert; anything else stays in
+# `extra` as-is.
+PROMOTED_EXTRA_FIELDS: dict[str, str] = {
+    "pressure_kPa": "pressure_kpa",
+    "temperature_C": "temperature_c",
+    "humidity": "humidity",
+    "battery_ok": "battery_ok",
+    "channel": "channel",
+    "manuf": "manuf_raw",
+    "name": "ap_name",
+}
 
 # GET /ui/sightings and GET /ui/events (session-gated history browsing).
 UI_HISTORY_DEFAULT_LIMIT = 50
@@ -261,6 +274,16 @@ class Event(BaseModel):
         return v
 
 
+def _extract_promoted_fields(extra: dict) -> tuple[dict, dict]:
+    """Split `extra` into (promoted column values, remaining extra)."""
+    remaining = dict(extra)
+    columns: dict[str, object] = {}
+    for json_key, column in PROMOTED_EXTRA_FIELDS.items():
+        if json_key in remaining:
+            columns[column] = remaining.pop(json_key)
+    return columns, remaining
+
+
 class EventBatch(BaseModel):
     events: list[Event] = Field(max_length=MAX_BATCH_SIZE)
     # Optional client-generated key identifying this batch. A client that
@@ -308,28 +331,72 @@ def ingest_events(batch: EventBatch, auth: AuthContext = Depends(require_write_k
         try:
             for idx, e in enumerate(batch.events):  # noqa: B007 -- idx used in except below
                 ts = e.ts or now
+                promoted, remaining_extra = _extract_promoted_fields(e.extra or {})
+
                 cur.execute(
-                    "INSERT INTO raw_events (ts, source_type, identifier, rssi, extra, site_id) "
-                    "VALUES (%s, %s, %s, %s, %s, %s)",
-                    (ts, e.source_type, e.identifier, e.rssi, json.dumps(e.extra or {}), site_id),
+                    "INSERT INTO source_types (code) VALUES (%s) ON CONFLICT DO NOTHING",
+                    (e.source_type,),
                 )
+
                 vendor = lookup_vendor(e.identifier) if e.source_type in ("wifi", "ble") else None
+                is_randomized = (
+                    is_locally_administered(e.identifier)
+                    if e.source_type in ("wifi", "ble")
+                    else None
+                )
                 cur.execute(
                     """
-                    INSERT INTO sightings
-                        (identifier, source_type, first_seen, last_seen, count, vendor, site_id)
-                    VALUES (%s, %s, %s, %s, 1, %s, %s)
+                    INSERT INTO devices (identifier, source_type, vendor, is_randomized, site_id)
+                    VALUES (%s, %s, %s, %s, %s)
                     ON CONFLICT (site_id, identifier) DO UPDATE SET
+                        vendor = COALESCE(EXCLUDED.vendor, devices.vendor)
+                    RETURNING id
+                    """,
+                    (e.identifier, e.source_type, vendor, is_randomized, site_id),
+                )
+                device_id = cur.fetchone()["id"]
+
+                cur.execute(
+                    """
+                    INSERT INTO raw_events
+                        (ts, device_id, rssi, pressure_kpa, temperature_c, humidity,
+                         battery_ok, channel, manuf_raw, ap_name, extra, site_id)
+                    VALUES (%s, %s, %s, %s, %s, %s, %s, %s, %s, %s, %s, %s)
+                    """,
+                    (
+                        ts,
+                        device_id,
+                        e.rssi,
+                        promoted.get("pressure_kpa"),
+                        promoted.get("temperature_c"),
+                        promoted.get("humidity"),
+                        promoted.get("battery_ok"),
+                        promoted.get("channel"),
+                        promoted.get("manuf_raw"),
+                        promoted.get("ap_name"),
+                        json.dumps(remaining_extra),
+                        site_id,
+                    ),
+                )
+
+                cur.execute(
+                    """
+                    INSERT INTO sightings (device_id, site_id, first_seen, last_seen, count)
+                    VALUES (%s, %s, %s, %s, 1)
+                    ON CONFLICT (device_id) DO UPDATE SET
                         last_seen = GREATEST(sightings.last_seen, EXCLUDED.last_seen),
                         first_seen = LEAST(sightings.first_seen, EXCLUDED.first_seen),
-                        count = sightings.count + 1,
-                        vendor = COALESCE(EXCLUDED.vendor, sightings.vendor)
-                    RETURNING identifier, source_type, first_seen, last_seen, count, vendor,
-                        site_id, (xmax = 0) AS is_new
+                        count = sightings.count + 1
+                    RETURNING first_seen, last_seen, count, (xmax = 0) AS is_new
                     """,
-                    (e.identifier, e.source_type, ts, ts, vendor, site_id),
+                    (device_id, site_id, ts, ts),
                 )
-                upserted_rows.append(cur.fetchone())
+                row = cur.fetchone()
+                row["identifier"] = e.identifier
+                row["source_type"] = e.source_type
+                row["vendor"] = vendor
+                row["site_id"] = site_id
+                upserted_rows.append(row)
         except psycopg.Error as exc:
             # The connection pool's `with conn:` context already rolls back the
             # whole transaction on an unhandled exception -- no event from this
@@ -366,9 +433,11 @@ def ingest_events(batch: EventBatch, auth: AuthContext = Depends(require_write_k
 
             minute_start = now - (now % 60)
             cur.execute(
-                "SELECT (ts - (ts %% 60)) AS bucket, source_type, COUNT(*) AS count "
-                "FROM raw_events WHERE site_id = %s AND ts >= %s "
-                "GROUP BY bucket, source_type ORDER BY bucket",
+                "SELECT (raw_events.ts - (raw_events.ts %% 60)) AS bucket, "
+                "devices.source_type, COUNT(*) AS count "
+                "FROM raw_events JOIN devices ON devices.id = raw_events.device_id "
+                "WHERE raw_events.site_id = %s AND raw_events.ts >= %s "
+                "GROUP BY bucket, devices.source_type ORDER BY bucket",
                 (site_id, minute_start),
             )
             sse.broadcaster.publish(
@@ -611,8 +680,9 @@ def _compute_stats_by_site(cur, day_ago: int) -> dict[int, dict]:
             by_site[row["site_id"]]["total_devices"] = row["total"]
 
     cur.execute(
-        "SELECT site_id, source_type, COUNT(*) AS device_count "
-        "FROM sightings GROUP BY site_id, source_type"
+        "SELECT sightings.site_id, devices.source_type, COUNT(*) AS device_count "
+        "FROM sightings JOIN devices ON devices.id = sightings.device_id "
+        "GROUP BY sightings.site_id, devices.source_type"
     )
     for row in cur.fetchall():
         if row["site_id"] in by_site:
@@ -629,7 +699,7 @@ def _compute_stats_by_site(cur, day_ago: int) -> dict[int, dict]:
             by_site[row["site_id"]]["events_last_24h"] = row["total"]
 
     cur.execute(
-        "SELECT site_id, COUNT(DISTINCT identifier) AS total FROM raw_events "
+        "SELECT site_id, COUNT(DISTINCT device_id) AS total FROM raw_events "
         "WHERE ts >= %s GROUP BY site_id",
         (day_ago,),
     )
