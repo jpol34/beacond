@@ -65,12 +65,26 @@ PROMOTED_EXTRA_FIELDS: dict[str, str] = {
 }
 
 # GET /ui/sightings and GET /ui/events (session-gated history browsing).
+# Maps the public `?sort=` param name to the qualified column it resolves to
+# post-join, so the API's sort-field contract stays stable independent of
+# which table a field physically lives on.
 UI_HISTORY_DEFAULT_LIMIT = 50
 UI_HISTORY_MAX_LIMIT = 500
-UI_SIGHTINGS_SORT_FIELDS = frozenset(
-    {"identifier", "source_type", "first_seen", "last_seen", "count", "vendor"}
-)
-UI_EVENTS_SORT_FIELDS = frozenset({"id", "ts", "source_type", "identifier", "rssi"})
+UI_SIGHTINGS_SORT_FIELDS = {
+    "identifier": "devices.identifier",
+    "source_type": "devices.source_type",
+    "first_seen": "sightings.first_seen",
+    "last_seen": "sightings.last_seen",
+    "count": "sightings.count",
+    "vendor": "devices.vendor",
+}
+UI_EVENTS_SORT_FIELDS = {
+    "id": "raw_events.id",
+    "ts": "raw_events.ts",
+    "source_type": "devices.source_type",
+    "identifier": "devices.identifier",
+    "rssi": "raw_events.rssi",
+}
 
 # How long an api_keys row's resolved permissions are trusted before being
 # re-read from the DB. Bounds per-request DB round-trips against the
@@ -458,7 +472,8 @@ def _check_site_filter(auth: AuthContext, site: str | None) -> None:
 
 def _scoped_list_query(
     *,
-    table: str,
+    base_table: str,
+    from_clause: str,
     columns: str,
     auth: AuthContext,
     site: str | None,
@@ -470,23 +485,23 @@ def _scoped_list_query(
     params: list = []
 
     if auth.site_id is not None:
-        query = f"SELECT {columns} FROM {table}"
-        conditions.append("site_id = %s")
+        query = f"SELECT {columns} FROM {from_clause}"
+        conditions.append(f"{base_table}.site_id = %s")
         params.append(auth.site_id)
     else:
         # Only an all-sites key's query needs the join to label rows -- a
         # site-scoped key already knows its own slug, so that hot
         # ORDER BY ... LIMIT path shouldn't pay for a join it doesn't need.
         query = (
-            f"SELECT {columns}, sites.slug AS site FROM {table} "
-            f"JOIN sites ON sites.id = {table}.site_id"
+            f"SELECT {columns}, sites.slug AS site FROM {from_clause} "
+            f"JOIN sites ON sites.id = {base_table}.site_id"
         )
         if site:
             conditions.append("sites.slug = %s")
             params.append(site)
 
     if source_type:
-        conditions.append("source_type = %s")
+        conditions.append("devices.source_type = %s")
         params.append(source_type)
 
     if conditions:
@@ -505,12 +520,14 @@ def list_sightings(
 ):
     _check_site_filter(auth, site)
     query, params = _scoped_list_query(
-        table="sightings",
-        columns="identifier, source_type, first_seen, last_seen, count, vendor",
+        base_table="sightings",
+        from_clause="sightings JOIN devices ON devices.id = sightings.device_id",
+        columns="devices.identifier, devices.source_type, sightings.first_seen, "
+        "sightings.last_seen, sightings.count, devices.vendor",
         auth=auth,
         site=site,
         source_type=source_type,
-        order_by="last_seen DESC",
+        order_by="sightings.last_seen DESC",
         limit=limit,
     )
 
@@ -533,12 +550,14 @@ def list_events(
 ):
     _check_site_filter(auth, site)
     query, params = _scoped_list_query(
-        table="raw_events",
-        columns="id, ts, source_type, identifier, rssi, extra",
+        base_table="raw_events",
+        from_clause="raw_events JOIN devices ON devices.id = raw_events.device_id",
+        columns="raw_events.id, raw_events.ts, devices.source_type, devices.identifier, "
+        "raw_events.rssi, raw_events.extra",
         auth=auth,
         site=site,
         source_type=source_type,
-        order_by="ts DESC",
+        order_by="raw_events.ts DESC",
         limit=limit,
     )
 
@@ -559,18 +578,20 @@ def _run_ui_history_query(
     conditions: list[tuple[str, object]],
     sort: str,
     dir: str,
-    allowed_sort_fields: frozenset[str],
+    sort_columns: dict[str, str],
     limit: int,
     offset: int,
 ) -> dict:
+    if sort not in sort_columns:
+        raise HTTPException(status_code=400, detail=f"invalid sort field: {sort}")
     try:
         rows_query, rows_params, count_query, count_params = build_list_query(
             table=table,
             columns=columns,
             conditions=conditions,
-            sort=sort,
+            sort=sort_columns[sort],
             dir=dir,
-            allowed_sort_fields=allowed_sort_fields,
+            allowed_sort_fields=frozenset(sort_columns.values()),
             limit=max(1, min(limit, UI_HISTORY_MAX_LIMIT)),
             offset=max(0, offset),
         )
@@ -602,27 +623,28 @@ def ui_list_sightings(
 ):
     conditions: list[tuple[str, object]] = []
     if identifier:
-        conditions.append(("identifier ILIKE %s", f"%{identifier}%"))
+        conditions.append(("devices.identifier ILIKE %s", f"%{identifier}%"))
     if vendor:
-        conditions.append(("vendor ILIKE %s", f"%{vendor}%"))
+        conditions.append(("devices.vendor ILIKE %s", f"%{vendor}%"))
     if source_type:
-        conditions.append(("source_type = %s", source_type))
+        conditions.append(("devices.source_type = %s", source_type))
     if first_seen_from is not None:
-        conditions.append(("first_seen >= %s", first_seen_from))
+        conditions.append(("sightings.first_seen >= %s", first_seen_from))
     if first_seen_to is not None:
-        conditions.append(("first_seen <= %s", first_seen_to))
+        conditions.append(("sightings.first_seen <= %s", first_seen_to))
     if last_seen_from is not None:
-        conditions.append(("last_seen >= %s", last_seen_from))
+        conditions.append(("sightings.last_seen >= %s", last_seen_from))
     if last_seen_to is not None:
-        conditions.append(("last_seen <= %s", last_seen_to))
+        conditions.append(("sightings.last_seen <= %s", last_seen_to))
 
     return _run_ui_history_query(
-        table="sightings",
-        columns="identifier, source_type, first_seen, last_seen, count, vendor",
+        table="sightings JOIN devices ON devices.id = sightings.device_id",
+        columns="devices.identifier, devices.source_type, sightings.first_seen, "
+        "sightings.last_seen, sightings.count, devices.vendor",
         conditions=conditions,
         sort=sort,
         dir=dir,
-        allowed_sort_fields=UI_SIGHTINGS_SORT_FIELDS,
+        sort_columns=UI_SIGHTINGS_SORT_FIELDS,
         limit=limit,
         offset=offset,
     )
@@ -641,21 +663,22 @@ def ui_list_events(
 ):
     conditions: list[tuple[str, object]] = []
     if identifier:
-        conditions.append(("identifier ILIKE %s", f"%{identifier}%"))
+        conditions.append(("devices.identifier ILIKE %s", f"%{identifier}%"))
     if source_type:
-        conditions.append(("source_type = %s", source_type))
+        conditions.append(("devices.source_type = %s", source_type))
     if ts_from is not None:
-        conditions.append(("ts >= %s", ts_from))
+        conditions.append(("raw_events.ts >= %s", ts_from))
     if ts_to is not None:
-        conditions.append(("ts <= %s", ts_to))
+        conditions.append(("raw_events.ts <= %s", ts_to))
 
     return _run_ui_history_query(
-        table="raw_events",
-        columns="id, ts, source_type, identifier, rssi, extra",
+        table="raw_events JOIN devices ON devices.id = raw_events.device_id",
+        columns="raw_events.id, raw_events.ts, devices.source_type, devices.identifier, "
+        "raw_events.rssi, raw_events.extra",
         conditions=conditions,
         sort=sort,
         dir=dir,
-        allowed_sort_fields=UI_EVENTS_SORT_FIELDS,
+        sort_columns=UI_EVENTS_SORT_FIELDS,
         limit=limit,
         offset=offset,
     )
