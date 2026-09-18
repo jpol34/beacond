@@ -81,9 +81,11 @@ def ui_activity(_: None = Depends(ui_auth.require_ui_session)):
 
     with main.get_conn() as conn, conn.cursor(row_factory=dict_row) as cur:
         cur.execute(
-            "SELECT (ts - (ts %% 60)) AS bucket, source_type, COUNT(*) AS count "
-            "FROM raw_events WHERE ts >= %s "
-            "GROUP BY bucket, source_type ORDER BY bucket",
+            "SELECT (raw_events.ts - (raw_events.ts %% 60)) AS bucket, "
+            "devices.source_type, COUNT(*) AS count "
+            "FROM raw_events JOIN devices ON devices.id = raw_events.device_id "
+            "WHERE raw_events.ts >= %s "
+            "GROUP BY bucket, devices.source_type ORDER BY bucket",
             (window_start,),
         )
         buckets = cur.fetchall()

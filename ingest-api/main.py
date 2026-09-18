@@ -25,7 +25,7 @@ from psycopg_pool import ConnectionPool
 from pydantic import BaseModel, Field, StringConstraints, field_validator
 from query_helpers import InvalidSortField, build_list_query
 from starlette.middleware.sessions import SessionMiddleware
-from vendor import lookup_vendor
+from vendor import is_locally_administered, lookup_vendor
 
 logger = logging.getLogger(__name__)
 
@@ -43,21 +43,48 @@ MAX_BATCH_SIZE = 500
 
 # source_type is an open-ended category name (not a fixed wifi/ble/tpms enum)
 # so new rtl_433-derived types don't require a code change -- just a
-# reasonable format/length sanity check. Must match the CHECK constraint in
-# ingest-api/migrations/0010.relax-source-type-check.sql.
+# reasonable format/length sanity check. Must match the CHECK constraint on
+# source_types.code in ingest-api/migrations/0001.initial-schema.sql.
 SOURCE_TYPE_PATTERN = r"^[a-z0-9_]+$"
 SOURCE_TYPE_MAX_LENGTH = 32
 SourceType = Annotated[
     str, StringConstraints(pattern=SOURCE_TYPE_PATTERN, max_length=SOURCE_TYPE_MAX_LENGTH)
 ]
 
+# Keys an incoming event's `extra` dict may carry that have a dedicated column
+# on raw_events. Popped out of `extra` before insert; anything else stays in
+# `extra` as-is.
+PROMOTED_EXTRA_FIELDS: dict[str, str] = {
+    "pressure_kPa": "pressure_kpa",
+    "temperature_C": "temperature_c",
+    "humidity": "humidity",
+    "battery_ok": "battery_ok",
+    "channel": "channel",
+    "manuf": "manuf_raw",
+    "name": "ap_name",
+}
+
 # GET /ui/sightings and GET /ui/events (session-gated history browsing).
+# Maps the public `?sort=` param name to the qualified column it resolves to
+# post-join, so the API's sort-field contract stays stable independent of
+# which table a field physically lives on.
 UI_HISTORY_DEFAULT_LIMIT = 50
 UI_HISTORY_MAX_LIMIT = 500
-UI_SIGHTINGS_SORT_FIELDS = frozenset(
-    {"identifier", "source_type", "first_seen", "last_seen", "count", "vendor"}
-)
-UI_EVENTS_SORT_FIELDS = frozenset({"id", "ts", "source_type", "identifier", "rssi"})
+UI_SIGHTINGS_SORT_FIELDS = {
+    "identifier": "devices.identifier",
+    "source_type": "devices.source_type",
+    "first_seen": "sightings.first_seen",
+    "last_seen": "sightings.last_seen",
+    "count": "sightings.count",
+    "vendor": "devices.vendor",
+}
+UI_EVENTS_SORT_FIELDS = {
+    "id": "raw_events.id",
+    "ts": "raw_events.ts",
+    "source_type": "devices.source_type",
+    "identifier": "devices.identifier",
+    "rssi": "raw_events.rssi",
+}
 
 # How long an api_keys row's resolved permissions are trusted before being
 # re-read from the DB. Bounds per-request DB round-trips against the
@@ -261,6 +288,16 @@ class Event(BaseModel):
         return v
 
 
+def _extract_promoted_fields(extra: dict) -> tuple[dict, dict]:
+    """Split `extra` into (promoted column values, remaining extra)."""
+    remaining = dict(extra)
+    columns: dict[str, object] = {}
+    for json_key, column in PROMOTED_EXTRA_FIELDS.items():
+        if json_key in remaining:
+            columns[column] = remaining.pop(json_key)
+    return columns, remaining
+
+
 class EventBatch(BaseModel):
     events: list[Event] = Field(max_length=MAX_BATCH_SIZE)
     # Optional client-generated key identifying this batch. A client that
@@ -308,28 +345,72 @@ def ingest_events(batch: EventBatch, auth: AuthContext = Depends(require_write_k
         try:
             for idx, e in enumerate(batch.events):  # noqa: B007 -- idx used in except below
                 ts = e.ts or now
+                promoted, remaining_extra = _extract_promoted_fields(e.extra or {})
+
                 cur.execute(
-                    "INSERT INTO raw_events (ts, source_type, identifier, rssi, extra, site_id) "
-                    "VALUES (%s, %s, %s, %s, %s, %s)",
-                    (ts, e.source_type, e.identifier, e.rssi, json.dumps(e.extra or {}), site_id),
+                    "INSERT INTO source_types (code) VALUES (%s) ON CONFLICT DO NOTHING",
+                    (e.source_type,),
                 )
+
                 vendor = lookup_vendor(e.identifier) if e.source_type in ("wifi", "ble") else None
+                is_randomized = (
+                    is_locally_administered(e.identifier)
+                    if e.source_type in ("wifi", "ble")
+                    else None
+                )
                 cur.execute(
                     """
-                    INSERT INTO sightings
-                        (identifier, source_type, first_seen, last_seen, count, vendor, site_id)
-                    VALUES (%s, %s, %s, %s, 1, %s, %s)
+                    INSERT INTO devices (identifier, source_type, vendor, is_randomized, site_id)
+                    VALUES (%s, %s, %s, %s, %s)
                     ON CONFLICT (site_id, identifier) DO UPDATE SET
+                        vendor = COALESCE(EXCLUDED.vendor, devices.vendor)
+                    RETURNING id
+                    """,
+                    (e.identifier, e.source_type, vendor, is_randomized, site_id),
+                )
+                device_id = cur.fetchone()["id"]
+
+                cur.execute(
+                    """
+                    INSERT INTO raw_events
+                        (ts, device_id, rssi, pressure_kpa, temperature_c, humidity,
+                         battery_ok, channel, manuf_raw, ap_name, extra, site_id)
+                    VALUES (%s, %s, %s, %s, %s, %s, %s, %s, %s, %s, %s, %s)
+                    """,
+                    (
+                        ts,
+                        device_id,
+                        e.rssi,
+                        promoted.get("pressure_kpa"),
+                        promoted.get("temperature_c"),
+                        promoted.get("humidity"),
+                        promoted.get("battery_ok"),
+                        promoted.get("channel"),
+                        promoted.get("manuf_raw"),
+                        promoted.get("ap_name"),
+                        json.dumps(remaining_extra),
+                        site_id,
+                    ),
+                )
+
+                cur.execute(
+                    """
+                    INSERT INTO sightings (device_id, site_id, first_seen, last_seen, count)
+                    VALUES (%s, %s, %s, %s, 1)
+                    ON CONFLICT (device_id) DO UPDATE SET
                         last_seen = GREATEST(sightings.last_seen, EXCLUDED.last_seen),
                         first_seen = LEAST(sightings.first_seen, EXCLUDED.first_seen),
-                        count = sightings.count + 1,
-                        vendor = COALESCE(EXCLUDED.vendor, sightings.vendor)
-                    RETURNING identifier, source_type, first_seen, last_seen, count, vendor,
-                        site_id, (xmax = 0) AS is_new
+                        count = sightings.count + 1
+                    RETURNING first_seen, last_seen, count, (xmax = 0) AS is_new
                     """,
-                    (e.identifier, e.source_type, ts, ts, vendor, site_id),
+                    (device_id, site_id, ts, ts),
                 )
-                upserted_rows.append(cur.fetchone())
+                row = cur.fetchone()
+                row["identifier"] = e.identifier
+                row["source_type"] = e.source_type
+                row["vendor"] = vendor
+                row["site_id"] = site_id
+                upserted_rows.append(row)
         except psycopg.Error as exc:
             # The connection pool's `with conn:` context already rolls back the
             # whole transaction on an unhandled exception -- no event from this
@@ -366,9 +447,11 @@ def ingest_events(batch: EventBatch, auth: AuthContext = Depends(require_write_k
 
             minute_start = now - (now % 60)
             cur.execute(
-                "SELECT (ts - (ts %% 60)) AS bucket, source_type, COUNT(*) AS count "
-                "FROM raw_events WHERE site_id = %s AND ts >= %s "
-                "GROUP BY bucket, source_type ORDER BY bucket",
+                "SELECT (raw_events.ts - (raw_events.ts %% 60)) AS bucket, "
+                "devices.source_type, COUNT(*) AS count "
+                "FROM raw_events JOIN devices ON devices.id = raw_events.device_id "
+                "WHERE raw_events.site_id = %s AND raw_events.ts >= %s "
+                "GROUP BY bucket, devices.source_type ORDER BY bucket",
                 (site_id, minute_start),
             )
             sse.broadcaster.publish(
@@ -389,7 +472,8 @@ def _check_site_filter(auth: AuthContext, site: str | None) -> None:
 
 def _scoped_list_query(
     *,
-    table: str,
+    base_table: str,
+    from_clause: str,
     columns: str,
     auth: AuthContext,
     site: str | None,
@@ -401,23 +485,23 @@ def _scoped_list_query(
     params: list = []
 
     if auth.site_id is not None:
-        query = f"SELECT {columns} FROM {table}"
-        conditions.append("site_id = %s")
+        query = f"SELECT {columns} FROM {from_clause}"
+        conditions.append(f"{base_table}.site_id = %s")
         params.append(auth.site_id)
     else:
         # Only an all-sites key's query needs the join to label rows -- a
         # site-scoped key already knows its own slug, so that hot
         # ORDER BY ... LIMIT path shouldn't pay for a join it doesn't need.
         query = (
-            f"SELECT {columns}, sites.slug AS site FROM {table} "
-            f"JOIN sites ON sites.id = {table}.site_id"
+            f"SELECT {columns}, sites.slug AS site FROM {from_clause} "
+            f"JOIN sites ON sites.id = {base_table}.site_id"
         )
         if site:
             conditions.append("sites.slug = %s")
             params.append(site)
 
     if source_type:
-        conditions.append("source_type = %s")
+        conditions.append("devices.source_type = %s")
         params.append(source_type)
 
     if conditions:
@@ -436,12 +520,14 @@ def list_sightings(
 ):
     _check_site_filter(auth, site)
     query, params = _scoped_list_query(
-        table="sightings",
-        columns="identifier, source_type, first_seen, last_seen, count, vendor",
+        base_table="sightings",
+        from_clause="sightings JOIN devices ON devices.id = sightings.device_id",
+        columns="devices.identifier, devices.source_type, sightings.first_seen, "
+        "sightings.last_seen, sightings.count, devices.vendor",
         auth=auth,
         site=site,
         source_type=source_type,
-        order_by="last_seen DESC",
+        order_by="sightings.last_seen DESC",
         limit=limit,
     )
 
@@ -464,12 +550,14 @@ def list_events(
 ):
     _check_site_filter(auth, site)
     query, params = _scoped_list_query(
-        table="raw_events",
-        columns="id, ts, source_type, identifier, rssi, extra",
+        base_table="raw_events",
+        from_clause="raw_events JOIN devices ON devices.id = raw_events.device_id",
+        columns="raw_events.id, raw_events.ts, devices.source_type, devices.identifier, "
+        "raw_events.rssi, raw_events.extra",
         auth=auth,
         site=site,
         source_type=source_type,
-        order_by="ts DESC",
+        order_by="raw_events.ts DESC",
         limit=limit,
     )
 
@@ -490,18 +578,20 @@ def _run_ui_history_query(
     conditions: list[tuple[str, object]],
     sort: str,
     dir: str,
-    allowed_sort_fields: frozenset[str],
+    sort_columns: dict[str, str],
     limit: int,
     offset: int,
 ) -> dict:
+    if sort not in sort_columns:
+        raise HTTPException(status_code=400, detail=f"invalid sort field: {sort}")
     try:
         rows_query, rows_params, count_query, count_params = build_list_query(
             table=table,
             columns=columns,
             conditions=conditions,
-            sort=sort,
+            sort=sort_columns[sort],
             dir=dir,
-            allowed_sort_fields=allowed_sort_fields,
+            allowed_sort_fields=frozenset(sort_columns.values()),
             limit=max(1, min(limit, UI_HISTORY_MAX_LIMIT)),
             offset=max(0, offset),
         )
@@ -533,27 +623,28 @@ def ui_list_sightings(
 ):
     conditions: list[tuple[str, object]] = []
     if identifier:
-        conditions.append(("identifier ILIKE %s", f"%{identifier}%"))
+        conditions.append(("devices.identifier ILIKE %s", f"%{identifier}%"))
     if vendor:
-        conditions.append(("vendor ILIKE %s", f"%{vendor}%"))
+        conditions.append(("devices.vendor ILIKE %s", f"%{vendor}%"))
     if source_type:
-        conditions.append(("source_type = %s", source_type))
+        conditions.append(("devices.source_type = %s", source_type))
     if first_seen_from is not None:
-        conditions.append(("first_seen >= %s", first_seen_from))
+        conditions.append(("sightings.first_seen >= %s", first_seen_from))
     if first_seen_to is not None:
-        conditions.append(("first_seen <= %s", first_seen_to))
+        conditions.append(("sightings.first_seen <= %s", first_seen_to))
     if last_seen_from is not None:
-        conditions.append(("last_seen >= %s", last_seen_from))
+        conditions.append(("sightings.last_seen >= %s", last_seen_from))
     if last_seen_to is not None:
-        conditions.append(("last_seen <= %s", last_seen_to))
+        conditions.append(("sightings.last_seen <= %s", last_seen_to))
 
     return _run_ui_history_query(
-        table="sightings",
-        columns="identifier, source_type, first_seen, last_seen, count, vendor",
+        table="sightings JOIN devices ON devices.id = sightings.device_id",
+        columns="devices.identifier, devices.source_type, sightings.first_seen, "
+        "sightings.last_seen, sightings.count, devices.vendor",
         conditions=conditions,
         sort=sort,
         dir=dir,
-        allowed_sort_fields=UI_SIGHTINGS_SORT_FIELDS,
+        sort_columns=UI_SIGHTINGS_SORT_FIELDS,
         limit=limit,
         offset=offset,
     )
@@ -572,21 +663,22 @@ def ui_list_events(
 ):
     conditions: list[tuple[str, object]] = []
     if identifier:
-        conditions.append(("identifier ILIKE %s", f"%{identifier}%"))
+        conditions.append(("devices.identifier ILIKE %s", f"%{identifier}%"))
     if source_type:
-        conditions.append(("source_type = %s", source_type))
+        conditions.append(("devices.source_type = %s", source_type))
     if ts_from is not None:
-        conditions.append(("ts >= %s", ts_from))
+        conditions.append(("raw_events.ts >= %s", ts_from))
     if ts_to is not None:
-        conditions.append(("ts <= %s", ts_to))
+        conditions.append(("raw_events.ts <= %s", ts_to))
 
     return _run_ui_history_query(
-        table="raw_events",
-        columns="id, ts, source_type, identifier, rssi, extra",
+        table="raw_events JOIN devices ON devices.id = raw_events.device_id",
+        columns="raw_events.id, raw_events.ts, devices.source_type, devices.identifier, "
+        "raw_events.rssi, raw_events.extra",
         conditions=conditions,
         sort=sort,
         dir=dir,
-        allowed_sort_fields=UI_EVENTS_SORT_FIELDS,
+        sort_columns=UI_EVENTS_SORT_FIELDS,
         limit=limit,
         offset=offset,
     )
@@ -611,8 +703,9 @@ def _compute_stats_by_site(cur, day_ago: int) -> dict[int, dict]:
             by_site[row["site_id"]]["total_devices"] = row["total"]
 
     cur.execute(
-        "SELECT site_id, source_type, COUNT(*) AS device_count "
-        "FROM sightings GROUP BY site_id, source_type"
+        "SELECT sightings.site_id, devices.source_type, COUNT(*) AS device_count "
+        "FROM sightings JOIN devices ON devices.id = sightings.device_id "
+        "GROUP BY sightings.site_id, devices.source_type"
     )
     for row in cur.fetchall():
         if row["site_id"] in by_site:
@@ -629,7 +722,7 @@ def _compute_stats_by_site(cur, day_ago: int) -> dict[int, dict]:
             by_site[row["site_id"]]["events_last_24h"] = row["total"]
 
     cur.execute(
-        "SELECT site_id, COUNT(DISTINCT identifier) AS total FROM raw_events "
+        "SELECT site_id, COUNT(DISTINCT device_id) AS total FROM raw_events "
         "WHERE ts >= %s GROUP BY site_id",
         (day_ago,),
     )

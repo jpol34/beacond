@@ -27,50 +27,8 @@ def _site_id_for_slug(cur, slug: str) -> int:
     return row[0]
 
 
-def _guard_second_site(cur) -> None:
-    """Block creating a 2nd+ site before migration 0009 has promoted the
-    composite (site_id, identifier) / (site_id, idempotency_key) indexes to
-    primary keys -- while the old single-column primary keys are still live,
-    a second site could collide with the first on a shared identifier or
-    idempotency key. Checked by constraint *composition*
-    (`pg_get_constraintdef`), never by name: migration 0009 renames the
-    composite unique index to `sightings_pkey`/`idempotency_keys_pkey` when
-    it promotes it, so a name-based check would be permanently wrong once
-    that migration lands. This is a CLI-only speed bump, not a security
-    boundary.
-    """
-    cur.execute("SELECT COUNT(*) FROM sites")
-    if cur.fetchone()[0] < 1:
-        return
-    # Both promotions must be in place -- 0009 alters sightings and
-    # idempotency_keys in separate ALTER TABLE statements, so a check
-    # against only one of them could pass while the other is still on its
-    # single-column primary key (e.g. if someone applied the migration's
-    # SQL by hand and was interrupted between the two).
-    for table, constraint in (
-        ("sightings", "sightings_pkey"),
-        ("idempotency_keys", "idempotency_keys_pkey"),
-    ):
-        cur.execute(
-            "SELECT pg_get_constraintdef(oid) FROM pg_constraint WHERE conname = %s",
-            (constraint,),
-        )
-        row = cur.fetchone()
-        definition = row[0] if row else ""
-        if "site_id" not in definition:
-            raise SystemExit(
-                f"Refusing to create a second site: migration 0009 (promoting "
-                f"the composite primary keys) has not fully landed yet -- "
-                f"{table}'s primary key is still single-column. Creating a "
-                f"second site now risks identifier/idempotency-key collisions "
-                f"across sites once real traffic arrives. Apply migration 0009 "
-                f"in full, then retry."
-            )
-
-
 def cmd_site_create(args: argparse.Namespace) -> None:
     with _connect() as conn, conn.cursor() as cur:
-        _guard_second_site(cur)
         cur.execute(
             "INSERT INTO sites (slug, display_name, created_at) "
             "VALUES (%s, %s, %s) RETURNING id",
